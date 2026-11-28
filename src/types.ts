@@ -65,7 +65,18 @@ export interface BlogItem {
 }
 
 /**
- * Persistent script draft record designed to map 1:1 to a future PostgreSQL table.
+ * Raw row schema returned by PostgREST `documents` table.
+ */
+export interface DocumentRecord {
+  id: string;
+  title: string;
+  content: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
+ * Editor draft view model backed by PostgREST `documents`.
  */
 export interface EditorDraft {
   id: string;
@@ -75,6 +86,8 @@ export interface EditorDraft {
   createdAt: string;
   updatedAt: string;
 }
+
+export type SaveStatus = 'idle' | 'unsaved' | 'saving' | 'saved' | 'error';
 
 export type AssetSyncSource = 'github' | 'cache' | 'bundled';
 

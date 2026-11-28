@@ -3,23 +3,86 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { EditorDraft, ScenarioConfig } from '../types';
+import { DocumentRecord, EditorDraft, ScenarioConfig } from '../types';
+import { parseBlogContent } from '../utils/parser';
 
-const DRAFTS_STORAGE_KEY = 'adv-editor-drafts-v1';
+export const POSTGREST_BASE_URL = 'https://micchy.synology.me:9945';
+export const ACCESS_KEY_STORAGE_KEY = 'editor_access_key';
+
+export class UnauthorizedError extends Error {
+  public readonly status = 401;
+  constructor(message = 'アクセスキーが無効です（401 Unauthorized）') {
+    super(message);
+    this.name = 'UnauthorizedError';
+  }
+}
+
+export class ApiRequestError extends Error {
+  public readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'ApiRequestError';
+    this.status = status;
+  }
+}
+
+export function getStoredAccessKey(): string {
+  try {
+    return (window.localStorage.getItem(ACCESS_KEY_STORAGE_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function setStoredAccessKey(key: string): void {
+  try {
+    window.localStorage.setItem(ACCESS_KEY_STORAGE_KEY, key.trim());
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearStoredAccessKey(): void {
+  try {
+    window.localStorage.removeItem(ACCESS_KEY_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 /**
- * Storage abstraction designed so LocalDraftRepository can later be swapped
- * for a PostgreSQL-backed ApiDraftRepository without changing UI components.
+ * Infer the most suitable asset ID from script text so loaded documents
+ * automatically display the right character/scene insertion palette.
  */
-export interface DraftRepository {
-  list(): Promise<EditorDraft[]>;
-  get(id: string): Promise<EditorDraft | null>;
-  create(input: { title: string; assetId: string; content: string }): Promise<EditorDraft>;
-  update(
-    id: string,
-    patch: Partial<Pick<EditorDraft, 'title' | 'assetId' | 'content'>>
-  ): Promise<EditorDraft | null>;
-  remove(id: string): Promise<void>;
+export function detectAssetIdFromContent(
+  content: string,
+  scenarios: Record<string, ScenarioConfig>,
+  fallbackAssetId?: string
+): string {
+  const scenarioKeys = Object.keys(scenarios);
+  const defaultKey = fallbackAssetId && scenarios[fallbackAssetId]
+    ? fallbackAssetId
+    : scenarioKeys[0] || '汎用';
+
+  if (!content) return defaultKey;
+
+  const parsed = parseBlogContent(content);
+  const parsedId = parsed[0]?.id?.trim();
+  if (parsedId) {
+    if (scenarios[parsedId]) return parsedId;
+    const partial = scenarioKeys.find(
+      (k) => parsedId.includes(k) || k.includes(parsedId)
+    );
+    if (partial) return partial;
+  }
+
+  for (const key of scenarioKeys) {
+    if (content.includes(`【${key}】`)) {
+      return key;
+    }
+  }
+
+  return defaultKey;
 }
 
 /**
@@ -59,79 +122,174 @@ export function buildStarterScript(asset: ScenarioConfig, title?: string): strin
   return lines.join('\n');
 }
 
-class LocalDraftRepository implements DraftRepository {
-  private readAll(): EditorDraft[] {
-    try {
-      const raw = window.localStorage.getItem(DRAFTS_STORAGE_KEY);
-      if (!raw) return [];
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? (parsed as EditorDraft[]) : [];
-    } catch {
-      return [];
-    }
+function mapDocumentToDraft(
+  doc: DocumentRecord,
+  scenarios: Record<string, ScenarioConfig>,
+  preferredAssetId?: string
+): EditorDraft {
+  const content = typeof doc.content === 'string' ? doc.content : '';
+  return {
+    id: doc.id,
+    title: typeof doc.title === 'string' && doc.title.trim() ? doc.title : '無題のドキュメント',
+    assetId: detectAssetIdFromContent(content, scenarios, preferredAssetId),
+    content,
+    createdAt: doc.created_at,
+    updatedAt: doc.updated_at,
+  };
+}
+
+function assertValidDocumentId(id: string): string {
+  const trimmed = id.trim();
+  if (!trimmed || !/^[0-9a-fA-F-]+$/.test(trimmed)) {
+    throw new Error('無効なドキュメントIDです。');
+  }
+  return encodeURIComponent(trimmed);
+}
+
+async function postgrestFetch(
+  path: string,
+  options: {
+    method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+    body?: Record<string, unknown>;
+    extraHeaders?: Record<string, string>;
+    accessKeyOverride?: string;
+  }
+): Promise<Response> {
+  const token = (options.accessKeyOverride ?? getStoredAccessKey()).trim();
+  if (!token) {
+    throw new UnauthorizedError('アクセスキーが設定されていません。');
   }
 
-  private writeAll(drafts: EditorDraft[]): void {
-    try {
-      window.localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(drafts));
-    } catch {
-      // Ignore storage write errors
-    }
-  }
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+    Accept: 'application/json',
+    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(options.extraHeaders || {}),
+  };
 
-  async list(): Promise<EditorDraft[]> {
-    return this.readAll().sort(
-      (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+  let response: Response;
+  try {
+    response = await fetch(`${POSTGREST_BASE_URL}${path}`, {
+      method: options.method,
+      headers,
+      body: options.body ? JSON.stringify(options.body) : undefined,
+      cache: 'no-store',
+    });
+  } catch {
+    throw new ApiRequestError(
+      0,
+      '自宅サーバー（PostgREST）に接続できませんでした。ネットワークやCORS・SSL設定を確認してください。'
     );
   }
 
-  async get(id: string): Promise<EditorDraft | null> {
-    return this.readAll().find((d) => d.id === id) ?? null;
+  if (response.status === 401) {
+    throw new UnauthorizedError(
+      'アクセスキーの認証に失敗しました（401）。正しいアクセスキーを再入力してください。'
+    );
   }
 
-  async create(input: { title: string; assetId: string; content: string }): Promise<EditorDraft> {
-    const now = new Date().toISOString();
-    const draft: EditorDraft = {
-      id: `draft-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      title: input.title.trim() || `${input.assetId} の下書き`,
-      assetId: input.assetId,
-      content: input.content,
-      createdAt: now,
-      updatedAt: now,
-    };
+  if (!response.ok) {
+    let detail = '';
+    try {
+      const text = await response.text();
+      if (text) detail = `: ${text.slice(0, 160)}`;
+    } catch {
+      // Ignore body read error
+    }
+    throw new ApiRequestError(
+      response.status,
+      `APIリクエストに失敗しました（HTTP ${response.status}）${detail}`
+    );
+  }
 
-    const existing = this.readAll();
-    this.writeAll([draft, ...existing]);
-    return draft;
+  return response;
+}
+
+class PostgrestDraftRepository {
+  async list(
+    scenarios: Record<string, ScenarioConfig>,
+    accessKeyOverride?: string
+  ): Promise<EditorDraft[]> {
+    const res = await postgrestFetch('/documents?select=*&order=updated_at.desc', {
+      method: 'GET',
+      accessKeyOverride,
+    });
+    const rows = (await res.json()) as DocumentRecord[];
+    if (!Array.isArray(rows)) return [];
+    return rows.map((row) => mapDocumentToDraft(row, scenarios));
+  }
+
+  async create(
+    input: { title: string; assetId: string; content: string },
+    scenarios: Record<string, ScenarioConfig>
+  ): Promise<EditorDraft> {
+    const res = await postgrestFetch('/documents', {
+      method: 'POST',
+      extraHeaders: {
+        Prefer: 'return=representation',
+      },
+      body: {
+        title: input.title.trim() || `${input.assetId} の新規シナリオ`,
+        content: input.content,
+      },
+    });
+
+    const data = (await res.json()) as DocumentRecord | DocumentRecord[];
+    const created = Array.isArray(data) ? data[0] : data;
+    if (!created || !created.id) {
+      throw new ApiRequestError(500, '作成されたドキュメントのレスポンスが空でした。');
+    }
+
+    return mapDocumentToDraft(created, scenarios, input.assetId);
   }
 
   async update(
     id: string,
-    patch: Partial<Pick<EditorDraft, 'title' | 'assetId' | 'content'>>
-  ): Promise<EditorDraft | null> {
-    const existing = this.readAll();
-    let updatedDraft: EditorDraft | null = null;
+    payload: { title: string; content: string },
+    scenarios: Record<string, ScenarioConfig>,
+    preferredAssetId?: string
+  ): Promise<{ updatedAt: string; draft?: EditorDraft }> {
+    const encodedId = assertValidDocumentId(id);
+    const updatedAt = new Date().toISOString();
 
-    const next = existing.map((item) => {
-      if (item.id !== id) return item;
-      updatedDraft = {
-        ...item,
-        ...patch,
-        updatedAt: new Date().toISOString(),
-      };
-      return updatedDraft;
+    const res = await postgrestFetch(`/documents?id=eq.${encodedId}`, {
+      method: 'PATCH',
+      extraHeaders: {
+        Prefer: 'return=representation',
+      },
+      body: {
+        title: payload.title,
+        content: payload.content,
+        updated_at: updatedAt,
+      },
     });
 
-    if (updatedDraft) {
-      this.writeAll(next);
+    if (res.status === 204) {
+      return { updatedAt };
     }
-    return updatedDraft;
+
+    try {
+      const data = (await res.json()) as DocumentRecord | DocumentRecord[];
+      const row = Array.isArray(data) ? data[0] : data;
+      if (row && row.id) {
+        return {
+          updatedAt: row.updated_at || updatedAt,
+          draft: mapDocumentToDraft(row, scenarios, preferredAssetId),
+        };
+      }
+    } catch {
+      // Empty response body is fine for PATCH
+    }
+
+    return { updatedAt };
   }
 
   async remove(id: string): Promise<void> {
-    const existing = this.readAll();
-    this.writeAll(existing.filter((item) => item.id !== id));
+    const encodedId = assertValidDocumentId(id);
+    await postgrestFetch(`/documents?id=eq.${encodedId}`, {
+      method: 'DELETE',
+    });
   }
 }
 
-export const draftRepository: DraftRepository = new LocalDraftRepository();
+export const draftRepository = new PostgrestDraftRepository();

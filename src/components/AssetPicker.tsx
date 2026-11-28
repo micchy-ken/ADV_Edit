@@ -13,9 +13,13 @@ interface AssetPickerProps {
   drafts: EditorDraft[];
   syncState: AssetSyncState;
   activeDraftId: string | null;
+  isLoadingDrafts: boolean;
+  isCreatingDraft: boolean;
+  draftsError: string | null;
   onSelectAssetForNewDraft: (assetId: string) => void;
   onOpenDraft: (draftId: string) => void;
   onDeleteDraft: (draftId: string) => void;
+  onRefreshDrafts: () => void;
   onSyncNow: () => void;
 }
 
@@ -39,9 +43,13 @@ export default function AssetPicker({
   drafts,
   syncState,
   activeDraftId,
+  isLoadingDrafts,
+  isCreatingDraft,
+  draftsError,
   onSelectAssetForNewDraft,
   onOpenDraft,
   onDeleteDraft,
+  onRefreshDrafts,
   onSyncNow,
 }: AssetPickerProps) {
   const [query, setQuery] = useState('');
@@ -150,8 +158,9 @@ export default function AssetPicker({
                 <button
                   key={asset.id}
                   type="button"
+                  disabled={isCreatingDraft}
                   onClick={() => onSelectAssetForNewDraft(asset.id)}
-                  className="group text-left bg-white border border-slate-200 rounded-xl overflow-hidden hover:border-slate-400 transition-colors flex flex-col cursor-pointer"
+                  className="group text-left bg-white border border-slate-200 rounded-xl overflow-hidden hover:border-slate-400 disabled:opacity-60 transition-colors flex flex-col cursor-pointer"
                 >
                   {/* 16:9 Scene Backdrop Preview */}
                   <div className="relative aspect-video w-full bg-slate-900 overflow-hidden">
@@ -225,24 +234,60 @@ export default function AssetPicker({
         )}
       </section>
 
-      {/* Section 2: Saved Drafts */}
+      {/* Section 2: Saved Documents (PostgREST) */}
       <section className="space-y-4 pt-2 border-t border-slate-200">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-lg font-bold text-slate-900">保存済みの下書き</h2>
+            <h2 className="text-lg font-bold text-slate-900">保存済みのドキュメント</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              現在はブラウザに自動保存されます（将来的にPostgreSQLへ移行可能な設計です）
+              自宅サーバーの PostgreSQL（PostgREST）に保存されます
             </p>
           </div>
-          <span className="text-xs text-slate-500 tabular-nums">{drafts.length} 件</span>
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-slate-500 tabular-nums">{drafts.length} 件</span>
+            <button
+              type="button"
+              onClick={onRefreshDrafts}
+              disabled={isLoadingDrafts}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoadingDrafts ? 'animate-spin' : ''}`} />
+              <span>一覧を更新</span>
+            </button>
+          </div>
         </div>
 
-        {drafts.length === 0 ? (
+        {draftsError && (
+          <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 flex items-center justify-between gap-3">
+            <span>{draftsError}</span>
+            <button
+              type="button"
+              onClick={onRefreshDrafts}
+              className="px-2.5 py-1 font-semibold bg-white border border-red-300 rounded-md hover:bg-red-100 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              再試行
+            </button>
+          </div>
+        )}
+
+        {isLoadingDrafts && drafts.length === 0 ? (
+          <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-200 overflow-hidden">
+            {[0, 1, 2].map((idx) => (
+              <div key={idx} className="px-4 py-4 flex items-center justify-between gap-4 animate-pulse">
+                <div className="space-y-2 flex-1">
+                  <div className="h-4 w-48 bg-slate-200 rounded" />
+                  <div className="h-3 w-36 bg-slate-100 rounded" />
+                </div>
+                <div className="h-7 w-14 bg-slate-100 rounded-lg" />
+              </div>
+            ))}
+          </div>
+        ) : drafts.length === 0 ? (
           <div className="py-10 px-6 bg-white border border-slate-200 rounded-xl text-center">
             <FileText className="w-6 h-6 text-slate-300 mx-auto mb-2" />
-            <p className="text-sm text-slate-600">まだ下書きがありません。</p>
+            <p className="text-sm text-slate-600">保存済みのドキュメントはまだありません。</p>
             <p className="text-xs text-slate-500 mt-1">
-              上のアセット一覧から作品を選ぶと、編集画面が開きます。
+              上のアセット一覧から作品を選ぶと、新規ドキュメントが作成され編集画面が開きます。
             </p>
           </div>
         ) : (

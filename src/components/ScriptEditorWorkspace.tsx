@@ -4,22 +4,43 @@
  */
 
 import React, { useMemo, useRef, useState } from 'react';
-import { EditorDraft, ScenarioConfig } from '../types';
+import { EditorDraft, SaveStatus, ScenarioConfig } from '../types';
 import { parseBlogContent } from '../utils/parser';
 import InsertionPalette, { InsertMode } from './InsertionPalette';
-import { AlertCircle, Check, Copy, Play, Plus } from 'lucide-react';
+import { AlertCircle, Check, Copy, Play, Plus, RefreshCw } from 'lucide-react';
 
 interface ScriptEditorWorkspaceProps {
   draft: EditorDraft;
   scenarios: Record<string, ScenarioConfig>;
+  saveStatus: SaveStatus;
+  lastSavedAt: string | null;
+  saveError: string | null;
   onUpdateDraft: (patch: Partial<Pick<EditorDraft, 'title' | 'assetId' | 'content'>>) => void;
+  onManualSave: () => void;
   onOpenPreview: () => void;
+}
+
+function formatTime(iso: string | null): string {
+  if (!iso) return '';
+  try {
+    return new Date(iso).toLocaleTimeString('ja-JP', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  } catch {
+    return '';
+  }
 }
 
 export default function ScriptEditorWorkspace({
   draft,
   scenarios,
+  saveStatus,
+  lastSavedAt,
+  saveError,
   onUpdateDraft,
+  onManualSave,
   onOpenPreview,
 }: ScriptEditorWorkspaceProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -92,7 +113,6 @@ export default function ScriptEditorWorkspace({
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
-      // Clipboard fallback
       if (textareaRef.current) {
         textareaRef.current.select();
       }
@@ -103,8 +123,30 @@ export default function ScriptEditorWorkspace({
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
       e.preventDefault();
       onOpenPreview();
+    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      onManualSave();
     }
   };
+
+  const saveLabel = (() => {
+    switch (saveStatus) {
+      case 'unsaved':
+        return '未保存（停止1秒後に自動保存）';
+      case 'saving':
+        return 'サーバーに保存中...';
+      case 'saved': {
+        const timeStr = formatTime(lastSavedAt || draft.updatedAt);
+        return timeStr ? `保存済み (${timeStr})` : '保存済み';
+      }
+      case 'error':
+        return saveError || '保存に失敗しました';
+      default: {
+        const timeStr = formatTime(draft.updatedAt);
+        return timeStr ? `同期済み (${timeStr})` : '待機中';
+      }
+    }
+  })();
 
   return (
     <div className="flex flex-col lg:flex-row lg:h-[calc(100vh-57px)] min-h-[calc(100vh-57px)]">
@@ -127,8 +169,8 @@ export default function ScriptEditorWorkspace({
               type="text"
               value={draft.title}
               onChange={(e) => onUpdateDraft({ title: e.target.value })}
-              aria-label="下書きのタイトル"
-              placeholder="下書きタイトルを入力..."
+              aria-label="ドキュメントのタイトル"
+              placeholder="タイトルを入力..."
               className="w-full text-base font-bold text-slate-900 bg-transparent border-none p-0 focus:outline-none focus:ring-0 placeholder:text-slate-400"
             />
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-0.5 tabular-nums">
@@ -206,9 +248,31 @@ export default function ScriptEditorWorkspace({
               placeholder="左のパレットからタイトル・シーン・役名を挿入してシナリオを執筆してください..."
               className="flex-1 w-full h-full resize-none p-5 sm:p-6 font-mono text-sm leading-7 text-slate-900 placeholder:text-slate-400 focus:outline-none notranslate"
             />
-            <div className="px-4 py-2 border-t border-slate-100 bg-slate-50/70 flex items-center justify-between text-xs text-slate-500">
-              <span>ショートカット: Ctrl / Cmd + Enter で本番プレビュー</span>
-              <span className="tabular-nums">自動保存済み</span>
+            <div className="px-4 py-2 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+              <span>Ctrl / Cmd + Enter でプレビュー · Ctrl / Cmd + S で即時保存</span>
+              <div className="flex items-center gap-2.5 tabular-nums">
+                <span
+                  className={
+                    saveStatus === 'error'
+                      ? 'text-red-700 font-medium'
+                      : saveStatus === 'saved'
+                        ? 'text-teal-700 font-medium'
+                        : 'text-slate-500'
+                  }
+                >
+                  {saveLabel}
+                </span>
+                {(saveStatus === 'error' || saveStatus === 'unsaved') && (
+                  <button
+                    type="button"
+                    onClick={onManualSave}
+                    className="inline-flex items-center gap-1 text-slate-700 hover:text-slate-900 underline cursor-pointer whitespace-nowrap"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>{saveStatus === 'error' ? '再試行' : '今すぐ保存'}</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

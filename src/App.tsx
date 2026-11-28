@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AssetSyncState, EditorDraft, ScenarioConfig } from './types';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AssetSyncState, EditorDraft, SaveStatus, ScenarioConfig } from './types';
 import { DEFAULT_SCENARIOS } from './data/scenarios';
 import {
   loadCachedScenarios,
@@ -12,8 +12,13 @@ import {
 } from './services/githubScenarioSync';
 import {
   buildStarterScript,
+  clearStoredAccessKey,
   draftRepository,
+  getStoredAccessKey,
+  setStoredAccessKey,
+  UnauthorizedError,
 } from './services/draftRepository';
+import AccessKeyScreen from './components/AccessKeyScreen';
 import AssetPicker from './components/AssetPicker';
 import ScriptEditorWorkspace from './components/ScriptEditorWorkspace';
 import ProductionPreviewModal from './components/ProductionPreviewModal';
@@ -21,13 +26,23 @@ import { Play } from 'lucide-react';
 
 type AppView = 'picker' | 'editor';
 
+interface PendingSavePayload {
+  id: string;
+  title: string;
+  content: string;
+  assetId: string;
+}
+
+const AUTO_SAVE_DELAY_MS = 1000;
+
 export default function App() {
-  // Initialize immediately from cached GitHub sync or bundled fallback so first render is instant
   const initialCached = useMemo(() => loadCachedScenarios(), []);
 
   const [scenarios, setScenarios] = useState<Record<string, ScenarioConfig>>(
     () => initialCached?.scenarios || DEFAULT_SCENARIOS
   );
+  const scenariosRef = useRef(scenarios);
+  scenariosRef.current = scenarios;
 
   const [syncState, setSyncState] = useState<AssetSyncState>(() => ({
     status: 'idle',
@@ -38,15 +53,43 @@ export default function App() {
     scenarioCount: Object.keys(initialCached?.scenarios || DEFAULT_SCENARIOS).length,
   }));
 
+  // Authentication state (never hardcoded; stored in localStorage under `editor_access_key`)
+  const [hasAccessKey, setHasAccessKey] = useState<boolean>(() => Boolean(getStoredAccessKey()));
+  const [showKeyModal, setShowKeyModal] = useState<boolean>(false);
+  const [canDismissKeyModal, setCanDismissKeyModal] = useState<boolean>(false);
+  const [authReasonMessage, setAuthReasonMessage] = useState<string | null>(null);
+  const [authErrorMessage, setAuthErrorMessage] = useState<string | null>(null);
+  const [isVerifyingKey, setIsVerifyingKey] = useState<boolean>(false);
+
+  // Documents & editor state
   const [drafts, setDrafts] = useState<EditorDraft[]>([]);
+  const [isLoadingDrafts, setIsLoadingDrafts] = useState<boolean>(false);
+  const [isCreatingDraft, setIsCreatingDraft] = useState<boolean>(false);
+  const [draftsError, setDraftsError] = useState<string | null>(null);
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
   const [view, setView] = useState<AppView>('picker');
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+
+  // Auto-save state
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  const debounceTimerRef = useRef<number | null>(null);
+  const pendingSaveRef = useRef<PendingSavePayload | null>(null);
 
   const activeDraft = useMemo(
     () => drafts.find((d) => d.id === activeDraftId) ?? null,
     [drafts, activeDraftId]
   );
+
+  const triggerUnauthorizedPrompt = useCallback((message: string) => {
+    clearStoredAccessKey();
+    setAuthReasonMessage(message);
+    setAuthErrorMessage(null);
+    setCanDismissKeyModal(false);
+    setShowKeyModal(true);
+  }, []);
 
   const handleSyncGitHub = useCallback(async () => {
     setSyncState((prev) => ({
@@ -67,68 +110,305 @@ export default function App() {
     });
   }, []);
 
-  // Load saved drafts & sync latest GitHub scenarios on initial mount
-  useEffect(() => {
-    let mounted = true;
-    draftRepository.list().then((loadedDrafts) => {
-      if (mounted) {
-        setDrafts(loadedDrafts);
+  const loadDocuments = useCallback(
+    async (accessKeyOverride?: string) => {
+      setIsLoadingDrafts(true);
+      setDraftsError(null);
+      try {
+        const list = await draftRepository.list(scenariosRef.current, accessKeyOverride);
+        setDrafts(list);
+        return list;
+      } catch (err: unknown) {
+        if (err instanceof UnauthorizedError) {
+          if (accessKeyOverride) {
+            throw err;
+          }
+          triggerUnauthorizedPrompt(err.message);
+          return null;
+        }
+        const msg =
+          err instanceof Error ? err.message : 'ドキュメント一覧の取得に失敗しました。';
+        setDraftsError(msg);
+        if (accessKeyOverride) {
+          throw err;
+        }
+        return null;
+      } finally {
+        setIsLoadingDrafts(false);
       }
-    });
+    },
+    [triggerUnauthorizedPrompt]
+  );
 
+  const executePatchSave = useCallback(
+    async (payload: PendingSavePayload) => {
+      setSaveStatus('saving');
+      setSaveError(null);
+      try {
+        const { updatedAt } = await draftRepository.update(
+          payload.id,
+          { title: payload.title, content: payload.content },
+          scenariosRef.current,
+          payload.assetId
+        );
+
+        // Only clear pendingSaveRef if no newer keystrokes happened while saving
+        if (
+          pendingSaveRef.current &&
+          pendingSaveRef.current.id === payload.id &&
+          pendingSaveRef.current.title === payload.title &&
+          pendingSaveRef.current.content === payload.content
+        ) {
+          pendingSaveRef.current = null;
+          setSaveStatus('saved');
+          setLastSavedAt(updatedAt);
+        }
+
+        setDrafts((prev) =>
+          prev
+            .map((d) => (d.id === payload.id ? { ...d, updatedAt } : d))
+            .sort(
+              (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+            )
+        );
+      } catch (err: unknown) {
+        if (err instanceof UnauthorizedError) {
+          setSaveStatus('unsaved');
+          triggerUnauthorizedPrompt(err.message);
+          return;
+        }
+        const msg = err instanceof Error ? err.message : '自動保存に失敗しました。';
+        setSaveStatus('error');
+        setSaveError(msg);
+      }
+    },
+    [triggerUnauthorizedPrompt]
+  );
+
+  const flushPendingSave = useCallback(async () => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    const pending = pendingSaveRef.current;
+    if (!pending) return;
+    await executePatchSave(pending);
+  }, [executePatchSave]);
+
+  // Initial sync of GitHub assets + initial PostgREST load if key exists
+  useEffect(() => {
     handleSyncGitHub();
-
-    return () => {
-      mounted = false;
-    };
   }, [handleSyncGitHub]);
 
-  // Step 1 -> Step 2: Select an asset to create a fresh draft and enter 2-column editor
-  const handleSelectAssetForNewDraft = async (assetId: string) => {
-    const asset = scenarios[assetId];
-    if (!asset) return;
+  useEffect(() => {
+    if (hasAccessKey) {
+      loadDocuments();
+    }
+  }, [hasAccessKey, loadDocuments]);
 
-    const title = `${asset.id} の新規シナリオ`;
-    const content = buildStarterScript(asset, title);
-    const created = await draftRepository.create({ title, assetId, content });
+  // Warn user before closing tab if a debounced save hasn't completed yet
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (pendingSaveRef.current) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+      }
+    };
+  }, []);
 
-    setDrafts((prev) => [created, ...prev]);
-    setActiveDraftId(created.id);
-    setView('editor');
+  const handleSubmitAccessKey = async (enteredKey: string) => {
+    setIsVerifyingKey(true);
+    setAuthErrorMessage(null);
+    try {
+      // Verify key against PostgREST before saving to localStorage
+      const loaded = await draftRepository.list(scenariosRef.current, enteredKey);
+      setStoredAccessKey(enteredKey);
+      setHasAccessKey(true);
+      setShowKeyModal(false);
+      setAuthReasonMessage(null);
+      setAuthErrorMessage(null);
+
+      // If the user was editing an unsaved draft when 401 occurred, keep their local edits and flush save
+      if (pendingSaveRef.current) {
+        const pending = pendingSaveRef.current;
+        setDrafts((prev) => {
+          const existsInPrev = prev.find((d) => d.id === pending.id);
+          if (!existsInPrev) return loaded;
+          return loaded.map((doc) =>
+            doc.id === pending.id
+              ? { ...doc, title: pending.title, content: pending.content, assetId: pending.assetId }
+              : doc
+          );
+        });
+        await executePatchSave(pending);
+      } else {
+        setDrafts(loaded);
+      }
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        setAuthErrorMessage(err.message);
+      } else {
+        setAuthErrorMessage(
+          err instanceof Error ? err.message : '接続の確認に失敗しました。'
+        );
+      }
+    } finally {
+      setIsVerifyingKey(false);
+    }
   };
 
-  const handleOpenDraft = (draftId: string) => {
+  // Step 1 -> Step 2: Create a new document on PostgREST and open the 2-column editor
+  const handleSelectAssetForNewDraft = async (assetId: string) => {
+    const asset = scenarios[assetId];
+    if (!asset || isCreatingDraft) return;
+
+    await flushPendingSave();
+    setIsCreatingDraft(true);
+    setDraftsError(null);
+
+    try {
+      const title = `${asset.id} の新規シナリオ`;
+      const content = buildStarterScript(asset, title);
+      const created = await draftRepository.create(
+        { title, assetId, content },
+        scenariosRef.current
+      );
+
+      setDrafts((prev) => [created, ...prev]);
+      setActiveDraftId(created.id);
+      setSaveStatus('saved');
+      setLastSavedAt(created.updatedAt);
+      setSaveError(null);
+      setView('editor');
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        setDraftsError(
+          err instanceof Error ? err.message : '新規ドキュメントの作成に失敗しました。'
+        );
+      }
+    } finally {
+      setIsCreatingDraft(false);
+    }
+  };
+
+  const handleOpenDraft = async (draftId: string) => {
+    if (draftId !== activeDraftId) {
+      await flushPendingSave();
+    }
     setActiveDraftId(draftId);
+    setSaveStatus('idle');
+    setSaveError(null);
     setView('editor');
   };
 
   const handleDeleteDraft = async (draftId: string) => {
-    await draftRepository.remove(draftId);
-    setDrafts((prev) => prev.filter((d) => d.id !== draftId));
-    if (activeDraftId === draftId) {
-      setActiveDraftId(null);
-      setView('picker');
+    if (pendingSaveRef.current?.id === draftId) {
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      pendingSaveRef.current = null;
+    }
+
+    setDraftsError(null);
+    try {
+      await draftRepository.remove(draftId);
+      setDrafts((prev) => prev.filter((d) => d.id !== draftId));
+      if (activeDraftId === draftId) {
+        setActiveDraftId(null);
+        setView('picker');
+      }
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        setDraftsError(
+          err instanceof Error ? err.message : 'ドキュメントの削除に失敗しました。'
+        );
+      }
     }
   };
 
-  const handleUpdateActiveDraft = async (
+  const handleUpdateActiveDraft = (
     patch: Partial<Pick<EditorDraft, 'title' | 'assetId' | 'content'>>
   ) => {
-    if (!activeDraftId) return;
+    if (!activeDraftId || !activeDraft) return;
 
-    // Optimistic UI update for zero-latency typing
-    const nowIso = new Date().toISOString();
+    const nextTitle = patch.title !== undefined ? patch.title : activeDraft.title;
+    const nextContent = patch.content !== undefined ? patch.content : activeDraft.content;
+    const nextAssetId = patch.assetId !== undefined ? patch.assetId : activeDraft.assetId;
+
+    // Immediate optimistic local update
     setDrafts((prev) =>
-      prev.map((d) => (d.id === activeDraftId ? { ...d, ...patch, updatedAt: nowIso } : d))
+      prev.map((d) =>
+        d.id === activeDraftId
+          ? { ...d, title: nextTitle, content: nextContent, assetId: nextAssetId }
+          : d
+      )
     );
 
-    await draftRepository.update(activeDraftId, patch);
+    // Only trigger debounced PATCH when persisted columns (`title` or `content`) change
+    if (patch.title !== undefined || patch.content !== undefined) {
+      pendingSaveRef.current = {
+        id: activeDraftId,
+        title: nextTitle,
+        content: nextContent,
+        assetId: nextAssetId,
+      };
+      setSaveStatus('unsaved');
+      setSaveError(null);
+
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+      }
+
+      debounceTimerRef.current = window.setTimeout(() => {
+        debounceTimerRef.current = null;
+        if (pendingSaveRef.current) {
+          executePatchSave(pendingSaveRef.current);
+        }
+      }, AUTO_SAVE_DELAY_MS);
+    }
+  };
+
+  const handleSwitchToPicker = async () => {
+    await flushPendingSave();
+    setView('picker');
   };
 
   const handleOpenPreview = () => {
     if (!activeDraft) return;
     setIsPreviewOpen(true);
   };
+
+  const handleOpenKeySettings = () => {
+    setAuthReasonMessage(null);
+    setAuthErrorMessage(null);
+    setCanDismissKeyModal(true);
+    setShowKeyModal(true);
+  };
+
+  // Initial fullscreen Access Key entry when no key is stored in localStorage yet
+  if (!hasAccessKey) {
+    return (
+      <AccessKeyScreen
+        mode="fullscreen"
+        reasonMessage={authReasonMessage}
+        isSubmitting={isVerifyingKey}
+        errorMessage={authErrorMessage}
+        onSubmitKey={handleSubmitAccessKey}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
@@ -137,7 +417,7 @@ export default function App() {
         {/* Zone 1: Single-line brand wordmark */}
         <button
           type="button"
-          onClick={() => setView('picker')}
+          onClick={handleSwitchToPicker}
           className="text-base font-bold tracking-tight text-slate-900 hover:text-teal-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           ADV シナリオエディター
@@ -147,7 +427,7 @@ export default function App() {
         <nav className="flex items-center gap-6 text-sm font-medium text-slate-600 overflow-x-auto">
           <button
             type="button"
-            onClick={() => setView('picker')}
+            onClick={handleSwitchToPicker}
             className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               view === 'picker'
                 ? 'text-slate-900 underline underline-offset-8 decoration-2 decoration-teal-700'
@@ -179,6 +459,14 @@ export default function App() {
           >
             {syncState.status === 'syncing' ? '同期中...' : 'アセット同期'}
           </button>
+
+          <button
+            type="button"
+            onClick={handleOpenKeySettings}
+            className="py-1 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            キー変更
+          </button>
         </nav>
 
         {/* Zone 3: Single primary CTA button */}
@@ -203,16 +491,24 @@ export default function App() {
             drafts={drafts}
             syncState={syncState}
             activeDraftId={activeDraftId}
+            isLoadingDrafts={isLoadingDrafts}
+            isCreatingDraft={isCreatingDraft}
+            draftsError={draftsError}
             onSelectAssetForNewDraft={handleSelectAssetForNewDraft}
             onOpenDraft={handleOpenDraft}
             onDeleteDraft={handleDeleteDraft}
+            onRefreshDrafts={() => loadDocuments()}
             onSyncNow={handleSyncGitHub}
           />
         ) : (
           <ScriptEditorWorkspace
             draft={activeDraft}
             scenarios={scenarios}
+            saveStatus={saveStatus}
+            lastSavedAt={lastSavedAt}
+            saveError={saveError}
             onUpdateDraft={handleUpdateActiveDraft}
+            onManualSave={flushPendingSave}
             onOpenPreview={handleOpenPreview}
           />
         )}
@@ -225,6 +521,18 @@ export default function App() {
           title={activeDraft.title}
           content={activeDraft.content}
           onClose={() => setIsPreviewOpen(false)}
+        />
+      )}
+
+      {/* Re-entry / Change Access Key Modal (triggers automatically on HTTP 401) */}
+      {showKeyModal && (
+        <AccessKeyScreen
+          mode="modal"
+          reasonMessage={authReasonMessage}
+          isSubmitting={isVerifyingKey}
+          errorMessage={authErrorMessage}
+          onSubmitKey={handleSubmitAccessKey}
+          onCancel={canDismissKeyModal ? () => setShowKeyModal(false) : undefined}
         />
       )}
     </div>
