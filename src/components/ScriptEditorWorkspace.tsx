@@ -7,7 +7,19 @@ import React, { useMemo, useRef, useState } from 'react';
 import { EditorDraft, SaveStatus, ScenarioConfig } from '../types';
 import { parseBlogContent } from '../utils/parser';
 import InsertionPalette, { InsertMode } from './InsertionPalette';
-import { AlertCircle, Check, Copy, Play, Plus, RefreshCw } from 'lucide-react';
+import ChatScriptComposer from './ChatScriptComposer';
+import {
+  AlertCircle,
+  Check,
+  Copy,
+  FileText,
+  MessageSquare,
+  Play,
+  Plus,
+  RefreshCw,
+} from 'lucide-react';
+
+export type EditorInputMode = 'chat' | 'text';
 
 interface ScriptEditorWorkspaceProps {
   draft: EditorDraft;
@@ -43,6 +55,11 @@ export default function ScriptEditorWorkspace({
   onManualSave,
   onOpenPreview,
 }: ScriptEditorWorkspaceProps) {
+  // Default to LINE-style chat composer on smartphones/tablets, 2-column text editor on desktop
+  const [editorMode, setEditorMode] = useState<EditorInputMode>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 1024 ? 'chat' : 'text'
+  );
+
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -148,6 +165,99 @@ export default function ScriptEditorWorkspace({
     }
   })();
 
+  const modeSwitcher = (
+    <div
+      className="inline-flex items-center gap-0.5 p-1 bg-slate-100 rounded-lg shrink-0"
+      role="tablist"
+      aria-label="編集モード切替"
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={editorMode === 'chat'}
+        onClick={() => setEditorMode('chat')}
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+          editorMode === 'chat'
+            ? 'bg-white text-slate-900 shadow-xs'
+            : 'text-slate-600 hover:text-slate-900'
+        }`}
+      >
+        <MessageSquare className="w-3.5 h-3.5" />
+        <span>チャット</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={editorMode === 'text'}
+        onClick={() => setEditorMode('text')}
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+          editorMode === 'text'
+            ? 'bg-white text-slate-900 shadow-xs'
+            : 'text-slate-600 hover:text-slate-900'
+        }`}
+      >
+        <FileText className="w-3.5 h-3.5" />
+        <span>テキスト</span>
+      </button>
+    </div>
+  );
+
+  // --- MODE 1: CHAT COMPOSER (LINE-Style, Thumb-Friendly) ---
+  if (editorMode === 'chat') {
+    return (
+      <div className="flex flex-col h-[calc(100dvh-56px)] bg-slate-50">
+        {/* Compact Top Sub-Bar */}
+        <div className="px-3 sm:px-6 py-2.5 bg-white border-b border-slate-200 flex items-center justify-between gap-2.5 shrink-0">
+          <div className="flex-1 min-w-0">
+            <input
+              type="text"
+              value={draft.title}
+              onChange={(e) => onUpdateDraft({ title: e.target.value })}
+              aria-label="ドキュメントのタイトル"
+              placeholder="タイトルを入力..."
+              className="w-full text-sm sm:text-base font-bold text-slate-900 bg-transparent border-none p-0 focus:outline-none focus:ring-0 truncate placeholder:text-slate-400"
+            />
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 tabular-nums truncate">
+              <span className="truncate">{draft.assetId}</span>
+              <span aria-hidden="true">·</span>
+              <span>セリフ {stats.dialogueCount}</span>
+              <span aria-hidden="true">·</span>
+              <span>{stats.chars} 文字</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {modeSwitcher}
+            <button
+              type="button"
+              onClick={handleCopyAll}
+              aria-label="本文をコピー"
+              title="本文をコピー"
+              className="p-2 text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
+            >
+              {copied ? (
+                <Check className="w-4 h-4 text-teal-700" />
+              ) : (
+                <Copy className="w-4 h-4" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        <ChatScriptComposer
+          draft={draft}
+          scenarios={scenarios}
+          saveStatus={saveStatus}
+          lastSavedAt={lastSavedAt}
+          saveError={saveError}
+          onUpdateDraft={onUpdateDraft}
+          onManualSave={onManualSave}
+        />
+      </div>
+    );
+  }
+
+  // --- MODE 2: 2-COLUMN TEXT EDITOR (Ready for future Option 2 bottom dock on mobile) ---
   return (
     <div className="flex flex-col lg:flex-row lg:h-[calc(100vh-57px)] min-h-[calc(100vh-57px)]">
       {/* Left Column: Insertion Palette */}
@@ -185,6 +295,8 @@ export default function ScriptEditorWorkspace({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {modeSwitcher}
+
             <button
               type="button"
               onClick={handleCopyAll}
