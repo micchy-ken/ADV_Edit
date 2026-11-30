@@ -20,11 +20,12 @@ import {
 } from './services/draftRepository';
 import AccessKeyScreen from './components/AccessKeyScreen';
 import AssetPicker from './components/AssetPicker';
+import ScenarioListView from './components/ScenarioListView';
 import ScriptEditorWorkspace from './components/ScriptEditorWorkspace';
 import ProductionPreviewModal from './components/ProductionPreviewModal';
 import { Play } from 'lucide-react';
 
-type AppView = 'picker' | 'editor';
+type AppView = 'picker' | 'list' | 'editor';
 
 interface PendingSavePayload {
   id: string;
@@ -67,7 +68,7 @@ export default function App() {
   const [isCreatingDraft, setIsCreatingDraft] = useState<boolean>(false);
   const [draftsError, setDraftsError] = useState<string | null>(null);
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
-  const [view, setView] = useState<AppView>('picker');
+  const [view, setView] = useState<AppView>('list');
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
 
   // Auto-save state
@@ -325,7 +326,7 @@ export default function App() {
       setDrafts((prev) => prev.filter((d) => d.id !== draftId));
       if (activeDraftId === draftId) {
         setActiveDraftId(null);
-        setView('picker');
+        setView((prev) => (prev === 'editor' ? 'list' : prev));
       }
     } catch (err: unknown) {
       if (err instanceof UnauthorizedError) {
@@ -333,6 +334,29 @@ export default function App() {
       } else {
         setDraftsError(
           err instanceof Error ? err.message : 'ドキュメントの削除に失敗しました。'
+        );
+      }
+    }
+  };
+
+  const handleToggleArchiveDraft = async (draftId: string, archived: boolean) => {
+    setDraftsError(null);
+    // Optimistic update
+    setDrafts((prev) =>
+      prev.map((d) => (d.id === draftId ? { ...d, archived } : d))
+    );
+    try {
+      await draftRepository.setArchived(draftId, archived);
+    } catch (err: unknown) {
+      // Roll back on failure
+      setDrafts((prev) =>
+        prev.map((d) => (d.id === draftId ? { ...d, archived: !archived } : d))
+      );
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        setDraftsError(
+          err instanceof Error ? err.message : 'アーカイブ状態の更新に失敗しました。'
         );
       }
     }
@@ -385,6 +409,11 @@ export default function App() {
     setView('picker');
   };
 
+  const handleSwitchToList = async () => {
+    await flushPendingSave();
+    setView('list');
+  };
+
   const handleOpenPreview = () => {
     if (!activeDraft) return;
     setIsPreviewOpen(true);
@@ -417,7 +446,7 @@ export default function App() {
         {/* Zone 1: Single-line brand wordmark */}
         <button
           type="button"
-          onClick={handleSwitchToPicker}
+          onClick={handleSwitchToList}
           className="text-base font-bold tracking-tight text-slate-900 hover:text-teal-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           ADV シナリオエディター
@@ -425,6 +454,18 @@ export default function App() {
 
         {/* Zone 2: Clean single-line text navigation links */}
         <nav className="flex items-center gap-6 text-sm font-medium text-slate-600 overflow-x-auto">
+          <button
+            type="button"
+            onClick={handleSwitchToList}
+            className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              view === 'list'
+                ? 'text-slate-900 underline underline-offset-8 decoration-2 decoration-teal-700'
+                : 'hover:text-slate-900'
+            }`}
+          >
+            シナリオ一覧
+          </button>
+
           <button
             type="button"
             onClick={handleSwitchToPicker}
@@ -485,22 +526,16 @@ export default function App() {
 
       {/* Main Content */}
       <div className="flex-1 min-h-0">
-        {view === 'picker' || !activeDraft ? (
+        {view === 'picker' ? (
           <AssetPicker
             scenarios={scenarios}
-            drafts={drafts}
             syncState={syncState}
-            activeDraftId={activeDraftId}
-            isLoadingDrafts={isLoadingDrafts}
             isCreatingDraft={isCreatingDraft}
             draftsError={draftsError}
             onSelectAssetForNewDraft={handleSelectAssetForNewDraft}
-            onOpenDraft={handleOpenDraft}
-            onDeleteDraft={handleDeleteDraft}
-            onRefreshDrafts={() => loadDocuments()}
             onSyncNow={handleSyncGitHub}
           />
-        ) : (
+        ) : view === 'editor' && activeDraft ? (
           <ScriptEditorWorkspace
             draft={activeDraft}
             scenarios={scenarios}
@@ -510,6 +545,18 @@ export default function App() {
             onUpdateDraft={handleUpdateActiveDraft}
             onManualSave={flushPendingSave}
             onOpenPreview={handleOpenPreview}
+          />
+        ) : (
+          <ScenarioListView
+            drafts={drafts}
+            activeDraftId={activeDraftId}
+            isLoadingDrafts={isLoadingDrafts}
+            draftsError={draftsError}
+            onOpenDraft={handleOpenDraft}
+            onToggleArchive={handleToggleArchiveDraft}
+            onDeleteDraft={handleDeleteDraft}
+            onRefreshDrafts={() => loadDocuments()}
+            onCreateNew={handleSwitchToPicker}
           />
         )}
       </div>

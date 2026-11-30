@@ -73,6 +73,9 @@ export interface DocumentRecord {
   content: string;
   created_at: string;
   updated_at: string;
+  is_archived?: boolean;
+  archived?: boolean;
+  archived_at?: string | null;
 }
 
 /**
@@ -85,6 +88,7 @@ export interface EditorDraft {
   content: string;
   createdAt: string;
   updatedAt: string;
+  archived: boolean;
 }
 
 export type SaveStatus = 'idle' | 'unsaved' | 'saving' | 'saved' | 'error';

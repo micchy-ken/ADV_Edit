@@ -15,11 +15,13 @@ import {
   swapAdjacentBlocks,
 } from '../utils/scriptLines';
 import SafeImage from './SafeImage';
+import PasteAssignModal from './PasteAssignModal';
 import {
   ArrowDown,
   ArrowLeftRight,
   ArrowUp,
   Check,
+  ClipboardPaste,
   CornerDownRight,
   Layers,
   MessageSquare,
@@ -47,16 +49,13 @@ interface ChatScriptComposerProps {
 type SheetTab = 'scenes' | 'cast' | 'effects';
 
 const NARRATION_KEY = '__narration__';
+const MAX_CAST_COUNT = 4;
+
 const PUNCTUATION_CHIPS = [
   { label: '……', text: '……', cursorBack: 0 },
   { label: '「」', text: '「」', cursorBack: 1 },
   { label: '！？', text: '！？', cursorBack: 0 },
   { label: '――', text: '――', cursorBack: 0 },
-];
-
-const SOLID_COLOR_SCENES = [
-  { key: '黒', label: '黒背景（暗転）', swatch: '#0f172a' },
-  { key: '白', label: '白背景', swatch: '#ffffff' },
 ];
 
 function formatTime(iso: string | null): string {
@@ -70,6 +69,38 @@ function formatTime(iso: string | null): string {
   } catch {
     return '';
   }
+}
+
+function getRegisteredCastAt(
+  allBlocks: ScriptBlock[],
+  assetChars: CharacterConfig[],
+  upToIndex: number
+): CharacterConfig[] {
+  const maxIdx = Math.min(upToIndex, allBlocks.length - 1);
+  for (let i = maxIdx; i >= 0; i--) {
+    const b = allBlocks[i];
+    if (b.kind === 'cast') {
+      const seen = new Set<string>();
+      const matched: CharacterConfig[] = [];
+      for (const rawName of b.characters || []) {
+        const cleanName = rawName.replace(/^[（(].*?[）)]\s*/, '').trim();
+        const found = assetChars.find(
+          (c) =>
+            c.key === rawName ||
+            c.displayName === rawName ||
+            c.key === cleanName ||
+            c.displayName === cleanName
+        );
+        if (found && !seen.has(found.key)) {
+          seen.add(found.key);
+          matched.push(found);
+          if (matched.length >= MAX_CAST_COUNT) break;
+        }
+      }
+      return matched;
+    }
+  }
+  return [];
 }
 
 export default function ChatScriptComposer({
@@ -94,47 +125,49 @@ export default function ChatScriptComposer({
     [activeAsset]
   );
 
-  const allItems = useMemo(() => {
-    const list: { assetId: string; key: string; name: string; imageUrl: string; isCurrent: boolean }[] = [];
-    for (const sc of Object.values(scenarios)) {
-      if (!sc.items) continue;
-      for (const item of Object.values(sc.items)) {
-        list.push({
-          assetId: sc.id,
-          key: item.key,
-          name: item.name,
-          imageUrl: item.imageUrl,
-          isCurrent: sc.id === activeAsset?.id,
-        });
-      }
-    }
-    return list.sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent));
-  }, [scenarios, activeAsset]);
+  const assetItems = useMemo(() => {
+    if (!activeAsset?.items) return [];
+    return Object.values(activeAsset.items);
+  }, [activeAsset]);
 
   const blocks = useMemo(
     () => parseScriptBlocks(draft.content, scenarios, draft.assetId),
     [draft.content, scenarios, draft.assetId]
   );
 
-  // Active speaker & Alternating mode (交互モード)
-  const [selectedSpeaker, setSelectedSpeaker] = useState<string>(
-    () => assetCharacters[0]?.key || NARRATION_KEY
-  );
-  const [alternateEnabled, setAlternateEnabled] = useState<boolean>(true);
-  const [alternatePair, setAlternatePair] = useState<[string, string]>(() => [
-    assetCharacters[0]?.key || '',
-    assetCharacters[1]?.key || '',
-  ]);
-
   // Composer input state
   const [messageText, setMessageText] = useState('');
   const [insertAfterIndex, setInsertAfterIndex] = useState<number | null>(null);
+
+  // Characters currently registered in 【登場人物】 at the active insertion position
+  const activeCastCharacters = useMemo(
+    () =>
+      getRegisteredCastAt(
+        blocks,
+        assetCharacters,
+        insertAfterIndex !== null ? insertAfterIndex : blocks.length - 1
+      ),
+    [blocks, assetCharacters, insertAfterIndex]
+  );
+
+  // Active speaker & Alternating mode (交互モード)
+  const [selectedSpeaker, setSelectedSpeaker] = useState<string>(
+    () => activeCastCharacters[0]?.key || NARRATION_KEY
+  );
+  const [alternateEnabled, setAlternateEnabled] = useState<boolean>(true);
+  const [alternatePair, setAlternatePair] = useState<[string, string]>(() => [
+    activeCastCharacters[0]?.key || '',
+    activeCastCharacters[1]?.key || '',
+  ]);
 
   // Inline block action & editing state
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
   const [editingSpeaker, setEditingSpeaker] = useState<string>('');
   const [editingText, setEditingText] = useState<string>('');
+  const [editingSceneKey, setEditingSceneKey] = useState<string>('');
+  const [editingSceneTelop, setEditingSceneTelop] = useState<string>('');
+  const [editingCastKeys, setEditingCastKeys] = useState<string[]>([]);
 
   // Bottom sheet state for Scenes / Cast / Effects
   const [isSheetOpen, setIsSheetOpen] = useState(false);
@@ -144,12 +177,16 @@ export default function ChatScriptComposer({
   const [titleDraft, setTitleDraft] = useState('');
   const [continueUrl, setContinueUrl] = useState('');
 
+  // Bulk Paste & Line-by-Line Assignment Modal state
+  const [isPasteModalOpen, setIsPasteModalOpen] = useState(false);
+  const [pasteInitialText, setPasteInitialText] = useState('');
+
   const timelineEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
-  // Sync default speaker pair when asset changes
+  // Sync speaker & alternating pair strictly to characters registered in 【登場人物】
   useEffect(() => {
-    const keys = assetCharacters.map((c) => c.key);
+    const keys = activeCastCharacters.map((c) => c.key);
     if (keys.length === 0) {
       setSelectedSpeaker(NARRATION_KEY);
       setAlternatePair(['', '']);
@@ -168,7 +205,7 @@ export default function ChatScriptComposer({
           : keys.find((k) => k !== validA) || '';
       return [validA, validB];
     });
-  }, [assetCharacters]);
+  }, [activeCastCharacters]);
 
   const handleSelectSpeaker = (speakerKey: string) => {
     const prevSpeaker = selectedSpeaker;
@@ -185,7 +222,7 @@ export default function ChatScriptComposer({
             ? prevSpeaker
             : a && a !== speakerKey
               ? a
-              : assetCharacters.find((c) => c.key !== speakerKey)?.key || '';
+              : activeCastCharacters.find((c) => c.key !== speakerKey)?.key || '';
         return [speakerKey, partner];
       });
     }
@@ -257,6 +294,67 @@ export default function ChatScriptComposer({
     }
   };
 
+  const handleOpenPasteModal = async () => {
+    let text = '';
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+        text = await navigator.clipboard.readText();
+      }
+    } catch {
+      text = '';
+    }
+    setPasteInitialText(text);
+    setIsPasteModalOpen(true);
+  };
+
+  const handleTextareaPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const pasted = e.clipboardData?.getData('text') || '';
+    const nonEmptyLines = pasted
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0);
+    if (nonEmptyLines.length >= 2) {
+      e.preventDefault();
+      setPasteInitialText(pasted);
+      setIsPasteModalOpen(true);
+    }
+  };
+
+  const handleConfirmBulkPaste = (
+    snippets: string[],
+    nextSpeakerState?: { selectedSpeaker?: string; alternatePair?: [string, string] }
+  ) => {
+    if (snippets.length === 0) return;
+    const combined = snippets.join('\n');
+    const nextContent = insertSnippetIntoScript(
+      draft.content,
+      combined,
+      blocks,
+      insertAfterIndex
+    );
+    onUpdateDraft({ content: nextContent });
+
+    if (insertAfterIndex !== null) {
+      const insertedBlocksCount = parseScriptBlocks(
+        combined,
+        scenarios,
+        draft.assetId
+      ).length;
+      setInsertAfterIndex((prev) =>
+        prev !== null ? prev + Math.max(1, insertedBlocksCount) : null
+      );
+    } else {
+      scrollToTimelineEnd();
+    }
+
+    if (nextSpeakerState?.alternatePair) {
+      setAlternatePair(nextSpeakerState.alternatePair);
+    }
+    if (nextSpeakerState?.selectedSpeaker) {
+      setSelectedSpeaker(nextSpeakerState.selectedSpeaker);
+    }
+  };
+
   const handleInsertPunctuation = (text: string, cursorBack: number) => {
     const el = inputRef.current;
     const start = el ? el.selectionStart : messageText.length;
@@ -272,14 +370,40 @@ export default function ChatScriptComposer({
     });
   };
 
-  const startEditingBlock = (block: ScriptBlock) => {
+  const startEditingBlock = (block: ScriptBlock, blockIdx: number) => {
+    if (block.kind === 'asset') return;
     setEditingBlockId(block.id);
     if (block.kind === 'dialogue') {
-      setEditingSpeaker(block.speaker || '');
+      const castAtBlock = getRegisteredCastAt(blocks, assetCharacters, blockIdx);
+      setEditingSpeaker(block.speaker || castAtBlock[0]?.key || '');
       setEditingText(block.text || '');
     } else if (block.kind === 'title') {
       setEditingSpeaker('');
       setEditingText(block.text || '');
+    } else if (block.kind === 'scene') {
+      const registeredSceneKeys = assetScenes.map(([k]) => k);
+      const matchedScene =
+        block.sceneName && registeredSceneKeys.includes(block.sceneName)
+          ? block.sceneName
+          : registeredSceneKeys[0] || '';
+      setEditingSceneKey(matchedScene);
+      setEditingSceneTelop(block.sceneTitle || '');
+    } else if (block.kind === 'cast') {
+      const registeredCharKeys = new Set(assetCharacters.map((c) => c.key));
+      const initialCast = (block.characters || [])
+        .filter((k) => registeredCharKeys.has(k))
+        .slice(0, MAX_CAST_COUNT);
+      setEditingCastKeys(initialCast);
+    } else if (block.kind === 'spotlight') {
+      const castAtBlock = getRegisteredCastAt(blocks, assetCharacters, blockIdx);
+      const castKeys = (castAtBlock.length > 0 ? castAtBlock : activeCastCharacters).map(
+        (c) => c.key
+      );
+      setEditingSpeaker(
+        block.speaker && castKeys.includes(block.speaker)
+          ? block.speaker
+          : castKeys[0] || block.speaker || ''
+      );
     } else {
       setEditingSpeaker('');
       setEditingText(block.rawText);
@@ -287,12 +411,25 @@ export default function ChatScriptComposer({
   };
 
   const handleSaveBlockEdit = (block: ScriptBlock) => {
+    if (block.kind === 'asset') return;
     let updatedRaw = editingText.trim();
     if (block.kind === 'dialogue') {
       const spk = editingSpeaker.trim();
       updatedRaw = spk ? `${spk}: ${editingText.trim()}` : editingText.trim();
     } else if (block.kind === 'title') {
       updatedRaw = `【タイトル】\n${editingText.trim() || '無題'}`;
+    } else if (block.kind === 'scene') {
+      if (!editingSceneKey) return;
+      const telop = editingSceneTelop.trim();
+      updatedRaw = telop
+        ? `【シーン】${editingSceneKey}「${telop}」`
+        : `【シーン】${editingSceneKey}`;
+    } else if (block.kind === 'cast') {
+      if (editingCastKeys.length === 0) return;
+      updatedRaw = `【登場人物】${editingCastKeys.join('、')}`;
+    } else if (block.kind === 'spotlight') {
+      if (!editingSpeaker) return;
+      updatedRaw = `【スポット】${editingSpeaker}`;
     }
 
     if (updatedRaw) {
@@ -304,6 +441,7 @@ export default function ChatScriptComposer({
   };
 
   const handleDeleteBlock = (block: ScriptBlock) => {
+    if (block.kind === 'asset') return;
     const nextContent = deleteScriptBlock(draft.content, block);
     onUpdateDraft({ content: nextContent });
     setSelectedBlockId(null);
@@ -314,6 +452,7 @@ export default function ChatScriptComposer({
   const handleMoveBlock = (index: number, direction: -1 | 1) => {
     const targetIdx = index + direction;
     if (targetIdx < 0 || targetIdx >= blocks.length) return;
+    if (blocks[index]?.kind === 'asset' || blocks[targetIdx]?.kind === 'asset') return;
     const first = direction === -1 ? blocks[targetIdx] : blocks[index];
     const second = direction === -1 ? blocks[index] : blocks[targetIdx];
     const nextContent = swapAdjacentBlocks(draft.content, first, second);
@@ -324,7 +463,15 @@ export default function ChatScriptComposer({
   const toggleCastMember = (key: string) => {
     setSelectedCast((prev) => {
       if (prev.includes(key)) return prev.filter((k) => k !== key);
-      if (prev.length >= 4) return [...prev.slice(1), key];
+      if (prev.length >= MAX_CAST_COUNT) return prev;
+      return [...prev, key];
+    });
+  };
+
+  const toggleEditingCastMember = (key: string) => {
+    setEditingCastKeys((prev) => {
+      if (prev.includes(key)) return prev.filter((k) => k !== key);
+      if (prev.length >= MAX_CAST_COUNT) return prev;
       return [...prev, key];
     });
   };
@@ -418,15 +565,142 @@ export default function ChatScriptComposer({
                   >
                     {isEditing ? (
                       <div
-                        className="space-y-2"
+                        className="space-y-3"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <textarea
-                          value={editingText}
-                          onChange={(e) => setEditingText(e.target.value)}
-                          rows={2}
-                          className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg bg-white text-slate-900"
-                        />
+                        {block.kind === 'scene' ? (
+                          <div className="space-y-2.5">
+                            <div className="text-xs font-semibold text-slate-700">
+                              登録シーンから選択
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              {assetScenes.map(([sceneKey, sceneUrl]) => {
+                                const isChosen = editingSceneKey === sceneKey;
+                                return (
+                                  <button
+                                    key={sceneKey}
+                                    type="button"
+                                    onClick={() => setEditingSceneKey(sceneKey)}
+                                    className={`text-left rounded-lg border overflow-hidden transition-colors cursor-pointer ${
+                                      isChosen
+                                        ? 'border-teal-700 ring-1 ring-teal-700 bg-teal-50/40'
+                                        : 'border-slate-200 bg-white hover:border-slate-300'
+                                    }`}
+                                  >
+                                    <div className="aspect-video bg-slate-900">
+                                      <SafeImage
+                                        src={sceneUrl}
+                                        alt={sceneKey}
+                                        className="w-full h-full object-cover"
+                                      />
+                                    </div>
+                                    <div className="px-2 py-1.5 flex items-center justify-between gap-1">
+                                      <span className="text-xs font-semibold text-slate-900 truncate">
+                                        {sceneKey}
+                                      </span>
+                                      {isChosen && (
+                                        <Check className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                                      )}
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <input
+                              type="text"
+                              value={editingSceneTelop}
+                              onChange={(e) => setEditingSceneTelop(e.target.value)}
+                              placeholder="中央テロップ（任意）"
+                              className="w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-900"
+                            />
+                          </div>
+                        ) : block.kind === 'cast' ? (
+                          <div className="space-y-2.5">
+                            <div className="flex items-center justify-between text-xs text-slate-700">
+                              <span className="font-semibold">登録人物から選択（複数可・上限4人）</span>
+                              <span className="tabular-nums font-semibold text-teal-800">
+                                {editingCastKeys.length} / {MAX_CAST_COUNT}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              {assetCharacters.map((char) => {
+                                const isChecked = editingCastKeys.includes(char.key);
+                                const isAtLimit =
+                                  !isChecked && editingCastKeys.length >= MAX_CAST_COUNT;
+                                return (
+                                  <button
+                                    key={char.key}
+                                    type="button"
+                                    disabled={isAtLimit}
+                                    onClick={() => toggleEditingCastMember(char.key)}
+                                    className={`flex items-center gap-2 p-2 rounded-lg border text-left transition-colors ${
+                                      isChecked
+                                        ? 'bg-teal-50 border-teal-700 cursor-pointer'
+                                        : isAtLimit
+                                          ? 'bg-slate-50 border-slate-200 opacity-45 cursor-not-allowed'
+                                          : 'bg-white border-slate-200 hover:bg-slate-50 cursor-pointer'
+                                    }`}
+                                  >
+                                    <div className="w-7 h-7 rounded-full overflow-hidden bg-slate-100 shrink-0">
+                                      <SafeImage
+                                        src={char.avatarUrl}
+                                        alt={char.displayName}
+                                        fallbackLabel={char.displayName}
+                                        fallbackColor={char.color}
+                                        className="w-full h-full object-cover object-top"
+                                      />
+                                    </div>
+                                    <span className="text-xs font-semibold text-slate-900 truncate flex-1">
+                                      {char.displayName || char.key}
+                                    </span>
+                                    {isChecked && (
+                                      <Check className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ) : block.kind === 'spotlight' ? (
+                          <div className="space-y-1.5">
+                            <label className="block text-xs font-semibold text-slate-700">
+                              スポット対象の登場人物
+                            </label>
+                            {(() => {
+                              const castAtBlock = getRegisteredCastAt(
+                                blocks,
+                                assetCharacters,
+                                idx
+                              );
+                              const options =
+                                castAtBlock.length > 0 ? castAtBlock : activeCastCharacters;
+                              return (
+                                <select
+                                  value={editingSpeaker}
+                                  onChange={(e) => setEditingSpeaker(e.target.value)}
+                                  className="w-full px-2.5 py-2 text-xs font-semibold border border-slate-300 rounded-lg bg-white text-slate-900"
+                                >
+                                  {!options.some((c) => c.key === editingSpeaker) &&
+                                    editingSpeaker && (
+                                      <option value={editingSpeaker}>{editingSpeaker}</option>
+                                    )}
+                                  {options.map((c) => (
+                                    <option key={c.key} value={c.key}>
+                                      {c.displayName || c.key}
+                                    </option>
+                                  ))}
+                                </select>
+                              );
+                            })()}
+                          </div>
+                        ) : (
+                          <textarea
+                            value={editingText}
+                            onChange={(e) => setEditingText(e.target.value)}
+                            rows={2}
+                            className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg bg-white text-slate-900"
+                          />
+                        )}
                         <div className="flex justify-end gap-2">
                           <button
                             type="button"
@@ -437,8 +711,12 @@ export default function ChatScriptComposer({
                           </button>
                           <button
                             type="button"
+                            disabled={
+                              (block.kind === 'scene' && !editingSceneKey) ||
+                              (block.kind === 'cast' && editingCastKeys.length === 0)
+                            }
                             onClick={() => handleSaveBlockEdit(block)}
-                            className="px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+                            className="px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 rounded-lg cursor-pointer"
                           >
                             更新
                           </button>
@@ -472,9 +750,12 @@ export default function ChatScriptComposer({
                             </>
                           )}
                           {block.kind === 'asset' && (
-                            <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                              <Layers className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                              <span className="truncate">アセット: {block.text}</span>
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5 min-w-0">
+                                <Layers className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                <span className="truncate">アセット: {block.text}</span>
+                              </div>
+                              <span className="text-[11px] text-slate-400 shrink-0">固定</span>
                             </div>
                           )}
                           {block.kind === 'scene' && (
@@ -562,40 +843,44 @@ export default function ChatScriptComposer({
                           <CornerDownRight className="w-3.5 h-3.5" />
                           <span>直後に挿入</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => startEditingBlock(block)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                          <span>編集</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={idx === 0}
-                          onClick={() => handleMoveBlock(idx, -1)}
-                          aria-label="上へ移動"
-                          className="p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-30 rounded-lg cursor-pointer"
-                        >
-                          <ArrowUp className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={idx === blocks.length - 1}
-                          onClick={() => handleMoveBlock(idx, 1)}
-                          aria-label="下へ移動"
-                          className="p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-30 rounded-lg cursor-pointer"
-                        >
-                          <ArrowDown className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteBlock(block)}
-                          aria-label="削除"
-                          className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {block.kind !== 'asset' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => startEditingBlock(block, idx)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                              <span>編集</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === 0 || blocks[idx - 1]?.kind === 'asset'}
+                              onClick={() => handleMoveBlock(idx, -1)}
+                              aria-label="上へ移動"
+                              className="p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-30 rounded-lg cursor-pointer"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === blocks.length - 1 || blocks[idx + 1]?.kind === 'asset'}
+                              onClick={() => handleMoveBlock(idx, 1)}
+                              aria-label="下へ移動"
+                              className="p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-30 rounded-lg cursor-pointer"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteBlock(block)}
+                              aria-label="削除"
+                              className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
                       </div>
                     )}
                   </div>
@@ -676,7 +961,7 @@ export default function ChatScriptComposer({
                         </button>
                         <button
                           type="button"
-                          onClick={() => startEditingBlock(block)}
+                          onClick={() => startEditingBlock(block, idx)}
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-white/80 rounded-lg cursor-pointer"
                         >
                           <Pencil className="w-3.5 h-3.5" />
@@ -684,7 +969,7 @@ export default function ChatScriptComposer({
                         </button>
                         <button
                           type="button"
-                          disabled={idx === 0}
+                          disabled={idx === 0 || blocks[idx - 1]?.kind === 'asset'}
                           onClick={() => handleMoveBlock(idx, -1)}
                           aria-label="上へ移動"
                           className="p-1.5 text-slate-600 hover:bg-white/80 disabled:opacity-30 rounded-lg cursor-pointer"
@@ -693,7 +978,7 @@ export default function ChatScriptComposer({
                         </button>
                         <button
                           type="button"
-                          disabled={idx === blocks.length - 1}
+                          disabled={idx === blocks.length - 1 || blocks[idx + 1]?.kind === 'asset'}
                           onClick={() => handleMoveBlock(idx, 1)}
                           aria-label="下へ移動"
                           className="p-1.5 text-slate-600 hover:bg-white/80 disabled:opacity-30 rounded-lg cursor-pointer"
@@ -743,10 +1028,17 @@ export default function ChatScriptComposer({
                     isRight ? 'flex-row-reverse' : 'flex-row'
                   }`}
                 >
-                  {/* Character Avatar (tap to quickly pick this speaker!) */}
+                  {/* Character Avatar (tap to quickly pick this speaker if in active cast) */}
                   <button
                     type="button"
-                    onClick={() => block.speaker && handleSelectSpeaker(block.speaker)}
+                    onClick={() => {
+                      if (
+                        block.speaker &&
+                        activeCastCharacters.some((c) => c.key === block.speaker)
+                      ) {
+                        handleSelectSpeaker(block.speaker);
+                      }
+                    }}
                     title={`${block.speaker} を発言者に選択`}
                     className="w-10 h-10 rounded-full overflow-hidden border border-slate-200 bg-white shrink-0 mt-0.5 cursor-pointer"
                   >
@@ -772,13 +1064,33 @@ export default function ChatScriptComposer({
                   >
                     {isEditing ? (
                       <div className="space-y-2 min-w-[220px]" onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="text"
-                          value={editingSpeaker}
-                          onChange={(e) => setEditingSpeaker(e.target.value)}
-                          placeholder="役名"
-                          className="w-full px-2.5 py-1 text-xs font-semibold border border-slate-300 rounded-lg bg-white text-slate-900"
-                        />
+                        {(() => {
+                          const castAtBlock = getRegisteredCastAt(
+                            blocks,
+                            assetCharacters,
+                            idx
+                          );
+                          const speakerOptions =
+                            castAtBlock.length > 0 ? castAtBlock : activeCastCharacters;
+                          return (
+                            <select
+                              value={editingSpeaker}
+                              onChange={(e) => setEditingSpeaker(e.target.value)}
+                              aria-label="発言キャラクターを選択"
+                              className="w-full px-2.5 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg bg-white text-slate-900"
+                            >
+                              {!speakerOptions.some((c) => c.key === editingSpeaker) &&
+                                editingSpeaker && (
+                                  <option value={editingSpeaker}>{editingSpeaker}</option>
+                                )}
+                              {speakerOptions.map((c) => (
+                                <option key={c.key} value={c.key}>
+                                  {c.displayName || c.key}
+                                </option>
+                              ))}
+                            </select>
+                          );
+                        })()}
                         <textarea
                           value={editingText}
                           onChange={(e) => setEditingText(e.target.value)}
@@ -839,7 +1151,7 @@ export default function ChatScriptComposer({
                         </button>
                         <button
                           type="button"
-                          onClick={() => startEditingBlock(block)}
+                          onClick={() => startEditingBlock(block, idx)}
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
                         >
                           <Pencil className="w-3.5 h-3.5" />
@@ -847,7 +1159,7 @@ export default function ChatScriptComposer({
                         </button>
                         <button
                           type="button"
-                          disabled={idx === 0}
+                          disabled={idx === 0 || blocks[idx - 1]?.kind === 'asset'}
                           onClick={() => handleMoveBlock(idx, -1)}
                           aria-label="上へ移動"
                           className="p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-30 rounded-lg cursor-pointer"
@@ -856,7 +1168,7 @@ export default function ChatScriptComposer({
                         </button>
                         <button
                           type="button"
-                          disabled={idx === blocks.length - 1}
+                          disabled={idx === blocks.length - 1 || blocks[idx + 1]?.kind === 'asset'}
                           onClick={() => handleMoveBlock(idx, 1)}
                           aria-label="下へ移動"
                           className="p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-30 rounded-lg cursor-pointer"
@@ -901,41 +1213,55 @@ export default function ChatScriptComposer({
           {/* Row 1: Character Avatar Strip + Alternating Toggle (交互モード) */}
           <div className="flex items-center gap-2">
             <div className="flex-1 flex items-center gap-1.5 overflow-x-auto py-0.5 no-scrollbar">
-              {assetCharacters.map((char) => {
-                const isActive = selectedSpeaker === char.key;
-                const isNextPartner =
-                  alternateEnabled &&
-                  selectedSpeaker !== NARRATION_KEY &&
-                  partnerSpeaker === char.key;
+              {activeCastCharacters.length > 0 ? (
+                activeCastCharacters.map((char) => {
+                  const isActive = selectedSpeaker === char.key;
+                  const isNextPartner =
+                    alternateEnabled &&
+                    selectedSpeaker !== NARRATION_KEY &&
+                    partnerSpeaker === char.key;
 
-                return (
-                  <button
-                    key={char.key}
-                    type="button"
-                    onClick={() => handleSelectSpeaker(char.key)}
-                    className={`flex items-center gap-1.5 pl-1 pr-2.5 py-1 min-h-[40px] rounded-full border transition-colors shrink-0 cursor-pointer ${
-                      isActive
-                        ? 'bg-teal-700 border-teal-700 text-white'
-                        : isNextPartner
-                          ? 'bg-teal-50 border-teal-300 text-teal-900'
-                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    <div className="w-7 h-7 rounded-full overflow-hidden bg-white shrink-0">
-                      <SafeImage
-                        src={char.avatarUrl}
-                        alt={char.displayName}
-                        fallbackLabel={char.displayName}
-                        fallbackColor={char.color}
-                        className="w-full h-full object-cover object-top"
-                      />
-                    </div>
-                    <span className="text-xs font-semibold whitespace-nowrap">
-                      {char.displayName || char.key}
-                    </span>
-                  </button>
-                );
-              })}
+                  return (
+                    <button
+                      key={char.key}
+                      type="button"
+                      onClick={() => handleSelectSpeaker(char.key)}
+                      className={`flex items-center gap-1.5 pl-1 pr-2.5 py-1 min-h-[40px] rounded-full border transition-colors shrink-0 cursor-pointer ${
+                        isActive
+                          ? 'bg-teal-700 border-teal-700 text-white'
+                          : isNextPartner
+                            ? 'bg-teal-50 border-teal-300 text-teal-900'
+                            : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      <div className="w-7 h-7 rounded-full overflow-hidden bg-white shrink-0">
+                        <SafeImage
+                          src={char.avatarUrl}
+                          alt={char.displayName}
+                          fallbackLabel={char.displayName}
+                          fallbackColor={char.color}
+                          className="w-full h-full object-cover object-top"
+                        />
+                      </div>
+                      <span className="text-xs font-semibold whitespace-nowrap">
+                        {char.displayName || char.key}
+                      </span>
+                    </button>
+                  );
+                })
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSheetTab('cast');
+                    setIsSheetOpen(true);
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1 min-h-[40px] rounded-full border border-dashed border-teal-600 bg-teal-50/70 text-teal-800 hover:bg-teal-50 text-xs font-semibold transition-colors shrink-0 cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>登場人物を登録</span>
+                </button>
+              )}
 
               {/* Narration Selector */}
               <button
@@ -1018,15 +1344,26 @@ export default function ChatScriptComposer({
             </div>
           </div>
 
-          {/* Row 3: Plus Menu + Dialogue Text Input + Send Button */}
-          <div className="flex items-end gap-2">
+          {/* Row 3: Plus Menu + Clipboard Paste + Dialogue Text Input + Send Button */}
+          <div className="flex items-end gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={() => setIsSheetOpen(true)}
               aria-label="シーン・登場人物・演出を挿入"
+              title="シーン・登場人物・演出を挿入"
               className="w-11 h-11 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
             >
               <Plus className="w-5 h-5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenPasteModal}
+              aria-label="コピーした文章を貼り付けて割り振り"
+              title="コピーした文章を貼り付けて割り振り"
+              className="w-11 h-11 rounded-xl bg-slate-100 hover:bg-teal-50 hover:text-teal-800 text-slate-700 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+            >
+              <ClipboardPaste className="w-4 h-4" />
             </button>
 
             <div className="flex-1 min-w-0 relative">
@@ -1035,6 +1372,7 @@ export default function ChatScriptComposer({
                 value={messageText}
                 onChange={(e) => setMessageText(e.target.value)}
                 onKeyDown={handleInputKeyDown}
+                onPaste={handleTextareaPaste}
                 rows={1}
                 placeholder={
                   selectedSpeaker === NARRATION_KEY
@@ -1128,6 +1466,11 @@ export default function ChatScriptComposer({
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
               {sheetTab === 'scenes' && (
                 <>
+                  <div className="flex items-center justify-between text-xs text-slate-500">
+                    <span>登録シーンから選択（{activeAsset?.id}）</span>
+                    <span className="tabular-nums">{assetScenes.length} 件</span>
+                  </div>
+
                   <div>
                     <label
                       htmlFor="sheet-scene-telop"
@@ -1145,66 +1488,62 @@ export default function ChatScriptComposer({
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2.5">
-                    {assetScenes.map(([key, url]) => (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => handleSheetInsertScene(key)}
-                        className="text-left rounded-xl border border-slate-200 overflow-hidden bg-white hover:border-teal-700 transition-colors cursor-pointer"
-                      >
-                        <div className="aspect-video bg-slate-900">
-                          <SafeImage
-                            src={url}
-                            alt={key}
-                            className="w-full h-full object-cover"
-                          />
-                        </div>
-                        <div className="px-2.5 py-2 text-xs font-semibold text-slate-900 truncate">
-                          {key}
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-100">
-                    {SOLID_COLOR_SCENES.map((bg) => (
-                      <button
-                        key={bg.key}
-                        type="button"
-                        onClick={() => handleSheetInsertScene(bg.key)}
-                        className="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 bg-white hover:border-teal-700 cursor-pointer"
-                      >
-                        <span
-                          className="w-7 h-7 rounded-md border border-slate-300 shrink-0"
-                          style={{ backgroundColor: bg.swatch }}
-                        />
-                        <span className="text-xs font-semibold text-slate-800">{bg.label}</span>
-                      </button>
-                    ))}
-                  </div>
+                  {assetScenes.length === 0 ? (
+                    <p className="py-8 text-center text-xs text-slate-500">
+                      このアセットに登録されたシーンはありません。
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2.5">
+                      {assetScenes.map(([key, url]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => handleSheetInsertScene(key)}
+                          className="text-left rounded-xl border border-slate-200 overflow-hidden bg-white hover:border-teal-700 transition-colors cursor-pointer"
+                        >
+                          <div className="aspect-video bg-slate-900">
+                            <SafeImage
+                              src={url}
+                              alt={key}
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                          <div className="px-2.5 py-2 text-xs font-semibold text-slate-900 truncate">
+                            {key}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </>
               )}
 
               {sheetTab === 'cast' && (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between text-xs text-slate-600">
-                    <span>場面に出すキャラをタップ（最大4名）</span>
-                    <span className="tabular-nums font-semibold">{selectedCast.length} / 4</span>
+                    <span>登録人物から選択（複数可・上限4人）</span>
+                    <span className="tabular-nums font-semibold text-teal-800">
+                      {selectedCast.length} / {MAX_CAST_COUNT}
+                      {selectedCast.length >= MAX_CAST_COUNT ? '（上限）' : ''}
+                    </span>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
                     {assetCharacters.map((char) => {
                       const isChecked = selectedCast.includes(char.key);
+                      const isAtLimit = !isChecked && selectedCast.length >= MAX_CAST_COUNT;
                       return (
                         <button
                           key={char.key}
                           type="button"
+                          disabled={isAtLimit}
                           onClick={() => toggleCastMember(char.key)}
-                          className={`flex items-center gap-2.5 p-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                          className={`flex items-center gap-2.5 p-2 rounded-xl border text-left transition-colors ${
                             isChecked
-                              ? 'bg-teal-50 border-teal-700'
-                              : 'bg-white border-slate-200 hover:bg-slate-50'
+                              ? 'bg-teal-50 border-teal-700 cursor-pointer'
+                              : isAtLimit
+                                ? 'bg-slate-50 border-slate-200 opacity-45 cursor-not-allowed'
+                                : 'bg-white border-slate-200 hover:bg-slate-50 cursor-pointer'
                           }`}
                         >
                           <div className="w-9 h-9 rounded-full overflow-hidden bg-slate-100 shrink-0">
@@ -1231,13 +1570,24 @@ export default function ChatScriptComposer({
                     onClick={handleSheetInsertCast}
                     className="w-full py-3 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 rounded-xl transition-colors cursor-pointer"
                   >
-                    【登場人物】を挿入（{selectedCast.join('、') || '未選択'}）
+                    【登場人物】を登録（{selectedCast.join('、') || '未選択'}）
                   </button>
                 </div>
               )}
 
               {sheetTab === 'effects' && (
                 <div className="space-y-4">
+                  {/* Fixed Asset Display */}
+                  <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                    <span className="text-slate-600 flex items-center gap-1.5">
+                      <Layers className="w-3.5 h-3.5 text-slate-400" />
+                      <span>使用中のアセット</span>
+                    </span>
+                    <span className="font-semibold text-slate-900 truncate max-w-[60%]">
+                      {activeAsset?.id}（固定）
+                    </span>
+                  </div>
+
                   {/* Spotlight */}
                   <div className="space-y-2">
                     <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
@@ -1270,17 +1620,17 @@ export default function ChatScriptComposer({
                     </div>
                   </div>
 
-                  {/* Items */}
-                  {allItems.length > 0 && (
+                  {/* Items (scoped to fixed asset) */}
+                  {assetItems.length > 0 && (
                     <div className="space-y-2 pt-3 border-t border-slate-100">
                       <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
                         <Package className="w-3.5 h-3.5 text-slate-500" />
                         <span>アイテム表示</span>
                       </div>
                       <div className="grid grid-cols-2 gap-2">
-                        {allItems.map((it) => (
+                        {assetItems.map((it) => (
                           <button
-                            key={`${it.assetId}-${it.key}`}
+                            key={it.key}
                             type="button"
                             onClick={() => {
                               appendSnippet(`【アイテム】${it.key}`);
@@ -1304,35 +1654,6 @@ export default function ChatScriptComposer({
                       </div>
                     </div>
                   )}
-
-                  {/* Asset Switch */}
-                  <div className="space-y-2 pt-3 border-t border-slate-100">
-                    <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                      <Layers className="w-3.5 h-3.5 text-slate-500" />
-                      <span>アセット切替</span>
-                    </div>
-                    <select
-                      value={draft.assetId}
-                      onChange={(e) => onUpdateDraft({ assetId: e.target.value })}
-                      className="w-full px-3 py-2.5 text-xs font-medium border border-slate-200 rounded-xl bg-slate-50"
-                    >
-                      {Object.keys(scenarios).map((id) => (
-                        <option key={id} value={id}>
-                          パレット切替: {id}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        appendSnippet(`【${draft.assetId}】`);
-                        setIsSheetOpen(false);
-                      }}
-                      className="w-full py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 cursor-pointer"
-                    >
-                      本文に【{draft.assetId}】を挿入
-                    </button>
-                  </div>
 
                   {/* Title & End/Continue */}
                   <div className="space-y-2 pt-3 border-t border-slate-100">
@@ -1397,6 +1718,20 @@ export default function ChatScriptComposer({
           </div>
         </div>
       )}
+      {/* Bulk Paste & Line Assignment Modal */}
+      <PasteAssignModal
+        isOpen={isPasteModalOpen}
+        initialText={pasteInitialText}
+        activeCastCharacters={activeCastCharacters}
+        assetScenes={assetScenes}
+        assetItems={assetItems}
+        onClose={() => setIsPasteModalOpen(false)}
+        onOpenCastSheet={() => {
+          setSheetTab('cast');
+          setIsSheetOpen(true);
+        }}
+        onConfirmInsert={handleConfirmBulkPaste}
+      />
     </div>
   );
 }
