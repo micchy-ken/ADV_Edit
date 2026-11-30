@@ -7,7 +7,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CharacterConfig, EditorDraft, SaveStatus, ScenarioConfig } from '../types';
 import {
   deleteScriptBlock,
-  insertSnippetIntoScript,
+  insertSnippetAtSlot,
   parseScriptBlocks,
   replaceScriptBlock,
   resolveCharacterForDisplay,
@@ -23,6 +23,7 @@ import {
   Check,
   ClipboardPaste,
   CornerDownRight,
+  GripVertical,
   Layers,
   MessageSquare,
   Package,
@@ -135,19 +136,45 @@ export default function ChatScriptComposer({
     [draft.content, scenarios, draft.assetId]
   );
 
-  // Composer input state
+  // Composer input state & movable Insertion Cursor Bar slot (0..blocks.length)
+  // null means anchored to defaultBottomSlot (right before trailing 【おわり】/【続く】)
   const [messageText, setMessageText] = useState('');
-  const [insertAfterIndex, setInsertAfterIndex] = useState<number | null>(null);
+  const [customInsertSlot, setCustomInsertSlot] = useState<number | null>(null);
+  const [isDraggingBar, setIsDraggingBar] = useState(false);
 
-  // Characters currently registered in 【登場人物】 at the active insertion position
+  const defaultBottomSlot = useMemo(() => {
+    let slot = blocks.length;
+    while (
+      slot > 0 &&
+      (blocks[slot - 1].kind === 'end' || blocks[slot - 1].kind === 'continue')
+    ) {
+      slot--;
+    }
+    return slot;
+  }, [blocks]);
+
+  const minInsertSlot = useMemo(() => {
+    const firstAssetIdx = blocks.findIndex((b) => b.kind === 'asset');
+    return firstAssetIdx !== -1 ? Math.min(firstAssetIdx + 1, defaultBottomSlot) : 0;
+  }, [blocks, defaultBottomSlot]);
+
+  const effectiveInsertSlot =
+    customInsertSlot === null
+      ? defaultBottomSlot
+      : Math.max(minInsertSlot, Math.min(customInsertSlot, blocks.length));
+
+  const isAtDefaultBottom = effectiveInsertSlot === defaultBottomSlot;
+  const hasTrailingEnd = defaultBottomSlot < blocks.length;
+
+  // Characters currently registered in 【登場人物】 at the insertion bar's position
   const activeCastCharacters = useMemo(
     () =>
       getRegisteredCastAt(
         blocks,
         assetCharacters,
-        insertAfterIndex !== null ? insertAfterIndex : blocks.length - 1
+        effectiveInsertSlot - 1
       ),
-    [blocks, assetCharacters, insertAfterIndex]
+    [blocks, assetCharacters, effectiveInsertSlot]
   );
 
   // Active speaker & Alternating mode (交互モード)
@@ -181,7 +208,9 @@ export default function ChatScriptComposer({
   const [isPasteModalOpen, setIsPasteModalOpen] = useState(false);
   const [pasteInitialText, setPasteInitialText] = useState('');
 
-  const timelineEndRef = useRef<HTMLDivElement | null>(null);
+  const timelineContainerRef = useRef<HTMLDivElement | null>(null);
+  const blockRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const insertBarRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Sync speaker & alternating pair strictly to characters registered in 【登場人物】
@@ -232,29 +261,87 @@ export default function ChatScriptComposer({
     });
   };
 
-  const scrollToTimelineEnd = () => {
-    if (insertAfterIndex === null) {
-      requestAnimationFrame(() => {
-        timelineEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-      });
+  const scrollToInsertBar = () => {
+    requestAnimationFrame(() => {
+      insertBarRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+  };
+
+  const moveInsertBarTo = (slot: number, shouldScroll = true) => {
+    const clamped = Math.max(minInsertSlot, Math.min(slot, blocks.length));
+    setCustomInsertSlot(clamped === defaultBottomSlot ? null : clamped);
+    if (shouldScroll) {
+      scrollToInsertBar();
     }
   };
 
+  const moveInsertBarBy = (delta: -1 | 1) => {
+    moveInsertBarTo(effectiveInsertSlot + delta, true);
+  };
+
+  const handleBarPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setIsDraggingBar(true);
+  };
+
+  const handleBarPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!isDraggingBar) return;
+
+    // Gentle edge auto-scroll inside timeline container while dragging
+    const container = timelineContainerRef.current;
+    if (container) {
+      const cRect = container.getBoundingClientRect();
+      if (e.clientY < cRect.top + 48) {
+        container.scrollTop -= 14;
+      } else if (e.clientY > cRect.bottom - 48) {
+        container.scrollTop += 14;
+      }
+    }
+
+    // Snap slot based on pointer Y relative to block vertical midpoints
+    let targetSlot = blocks.length;
+    for (let i = 0; i < blocks.length; i++) {
+      const el = blockRefs.current[i];
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      const midY = rect.top + rect.height / 2;
+      if (e.clientY < midY) {
+        targetSlot = i;
+        break;
+      }
+    }
+
+    const clamped = Math.max(minInsertSlot, Math.min(targetSlot, blocks.length));
+    setCustomInsertSlot(clamped === defaultBottomSlot ? null : clamped);
+  };
+
+  const handleBarPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!isDraggingBar) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    setIsDraggingBar(false);
+  };
+
   const appendSnippet = (snippet: string) => {
-    const nextContent = insertSnippetIntoScript(
+    const nextContent = insertSnippetAtSlot(
       draft.content,
       snippet,
       blocks,
-      insertAfterIndex
+      effectiveInsertSlot
     );
     onUpdateDraft({ content: nextContent });
 
-    // Advance mid-script insertion pointer so consecutive inserts stay in order
-    if (insertAfterIndex !== null) {
-      setInsertAfterIndex((prev) => (prev !== null ? prev + 1 : null));
-    } else {
-      scrollToTimelineEnd();
+    // Advance mid-script insertion bar so consecutive inserts stay in order
+    if (customInsertSlot !== null) {
+      const addedCount = Math.max(
+        1,
+        parseScriptBlocks(snippet, scenarios, draft.assetId).length
+      );
+      setCustomInsertSlot((prev) => (prev !== null ? prev + addedCount : null));
     }
+    scrollToInsertBar();
   };
 
   const handleSendMessage = () => {
@@ -326,26 +413,25 @@ export default function ChatScriptComposer({
   ) => {
     if (snippets.length === 0) return;
     const combined = snippets.join('\n');
-    const nextContent = insertSnippetIntoScript(
+    const nextContent = insertSnippetAtSlot(
       draft.content,
       combined,
       blocks,
-      insertAfterIndex
+      effectiveInsertSlot
     );
     onUpdateDraft({ content: nextContent });
 
-    if (insertAfterIndex !== null) {
+    if (customInsertSlot !== null) {
       const insertedBlocksCount = parseScriptBlocks(
         combined,
         scenarios,
         draft.assetId
       ).length;
-      setInsertAfterIndex((prev) =>
+      setCustomInsertSlot((prev) =>
         prev !== null ? prev + Math.max(1, insertedBlocksCount) : null
       );
-    } else {
-      scrollToTimelineEnd();
     }
+    scrollToInsertBar();
 
     if (nextSpeakerState?.alternatePair) {
       setAlternatePair(nextSpeakerState.alternatePair);
@@ -440,13 +526,17 @@ export default function ChatScriptComposer({
     setSelectedBlockId(null);
   };
 
-  const handleDeleteBlock = (block: ScriptBlock) => {
+  const handleDeleteBlock = (block: ScriptBlock, blockIdx: number) => {
     if (block.kind === 'asset') return;
     const nextContent = deleteScriptBlock(draft.content, block);
     onUpdateDraft({ content: nextContent });
     setSelectedBlockId(null);
     setEditingBlockId(null);
-    setInsertAfterIndex(null);
+    setCustomInsertSlot((prev) => {
+      if (prev === null) return null;
+      if (blockIdx < prev) return Math.max(minInsertSlot, prev - 1);
+      return prev;
+    });
   };
 
   const handleMoveBlock = (index: number, direction: -1 | 1) => {
@@ -526,10 +616,103 @@ export default function ChatScriptComposer({
     }
   })();
 
+  const renderInsertBar = () => (
+    <div
+      ref={insertBarRef}
+      className="py-1.5 flex items-center gap-2 max-w-2xl mx-auto select-none"
+    >
+      <div className="flex-1 h-0.5 bg-teal-600/60 rounded-full" />
+      <div
+        className={`inline-flex items-center gap-1 pl-1.5 pr-1.5 py-1 rounded-xl border-2 transition-colors shadow-xs ${
+          isDraggingBar
+            ? 'bg-teal-700 border-teal-800 text-white shadow-md'
+            : isAtDefaultBottom
+              ? 'bg-white border-teal-600 text-teal-900'
+              : 'bg-teal-50 border-teal-700 text-teal-950'
+        }`}
+      >
+        <button
+          type="button"
+          onPointerDown={handleBarPointerDown}
+          onPointerMove={handleBarPointerMove}
+          onPointerUp={handleBarPointerUp}
+          onPointerCancel={handleBarPointerUp}
+          aria-label="ドラッグして挿入位置を移動"
+          title="ドラッグして挿入位置を移動"
+          className={`p-1 rounded-md touch-none cursor-grab active:cursor-grabbing ${
+            isDraggingBar ? 'text-white' : 'text-teal-700 hover:bg-teal-100/80'
+          }`}
+        >
+          <GripVertical className="w-4 h-4" />
+        </button>
+
+        <span className="text-xs font-bold whitespace-nowrap px-0.5">
+          {isAtDefaultBottom
+            ? hasTrailingEnd
+              ? 'ここに挿入（おわりの手前）'
+              : 'ここに挿入（末尾）'
+            : 'ここに挿入（途中）'}
+        </span>
+
+        <div className="flex items-center gap-0.5 pl-1 border-l border-teal-200/80">
+          <button
+            type="button"
+            disabled={effectiveInsertSlot <= minInsertSlot}
+            onClick={() => moveInsertBarBy(-1)}
+            aria-label="挿入位置を1つ上へ"
+            title="1つ上へ移動"
+            className={`p-1.5 rounded-lg disabled:opacity-30 cursor-pointer ${
+              isDraggingBar
+                ? 'text-white hover:bg-teal-600'
+                : 'text-teal-800 hover:bg-teal-100'
+            }`}
+          >
+            <ArrowUp className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={effectiveInsertSlot >= blocks.length}
+            onClick={() => moveInsertBarBy(1)}
+            aria-label="挿入位置を1つ下へ"
+            title="1つ下へ移動"
+            className={`p-1.5 rounded-lg disabled:opacity-30 cursor-pointer ${
+              isDraggingBar
+                ? 'text-white hover:bg-teal-600'
+                : 'text-teal-800 hover:bg-teal-100'
+            }`}
+          >
+            <ArrowDown className="w-3.5 h-3.5" />
+          </button>
+          {!isAtDefaultBottom && (
+            <button
+              type="button"
+              onClick={() => {
+                setCustomInsertSlot(null);
+                scrollToInsertBar();
+              }}
+              title={hasTrailingEnd ? 'おわりの手前へ戻す' : '末尾へ戻す'}
+              className={`ml-0.5 px-2 py-1 text-[11px] font-semibold rounded-lg cursor-pointer whitespace-nowrap ${
+                isDraggingBar
+                  ? 'bg-teal-600 text-white'
+                  : 'bg-teal-700 text-white hover:bg-teal-800'
+              }`}
+            >
+              {hasTrailingEnd ? 'おわり手前へ' : '末尾へ'}
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="flex-1 h-0.5 bg-teal-600/60 rounded-full" />
+    </div>
+  );
+
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-slate-100/80 relative">
       {/* Scrollable Chat Timeline */}
-      <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 space-y-2.5 max-w-3xl w-full mx-auto">
+      <div
+        ref={timelineContainerRef}
+        className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 space-y-2.5 max-w-3xl w-full mx-auto"
+      >
         {blocks.length === 0 ? (
           <div className="py-16 text-center space-y-2">
             <MessageSquare className="w-8 h-8 text-slate-300 mx-auto" />
@@ -541,28 +724,36 @@ export default function ChatScriptComposer({
             </p>
           </div>
         ) : (
-          blocks.map((block, idx) => {
-            const isSelected = selectedBlockId === block.id;
-            const isEditing = editingBlockId === block.id;
-            const isInsertAnchor = insertAfterIndex === idx;
+          <>
+            {blocks.map((block, idx) => {
+              const isSelected = selectedBlockId === block.id;
+              const isEditing = editingBlockId === block.id;
+              const showBarBefore = effectiveInsertSlot === idx;
 
-            // --- Structural Divider Blocks (Title, Asset, Scene, Cast, Spotlight, Item, End, Continue) ---
-            if (block.kind !== 'dialogue' && block.kind !== 'narration') {
-              const sceneThumb =
-                block.kind === 'scene' && block.sceneName
-                  ? scenarios[block.contextAssetId]?.scenes?.[block.sceneName]
-                  : undefined;
+              // --- Structural Divider Blocks (Title, Asset, Scene, Cast, Spotlight, Item, End, Continue) ---
+              if (block.kind !== 'dialogue' && block.kind !== 'narration') {
+                const sceneThumb =
+                  block.kind === 'scene' && block.sceneName
+                    ? scenarios[block.contextAssetId]?.scenes?.[block.sceneName]
+                    : undefined;
 
-              return (
-                <div key={block.id} className="space-y-1.5">
-                  <div
-                    onClick={() => !isEditing && setSelectedBlockId(isSelected ? null : block.id)}
-                    className={`mx-auto max-w-xl rounded-xl border px-3.5 py-2.5 transition-colors cursor-pointer ${
-                      isSelected
-                        ? 'bg-white border-teal-700 ring-1 ring-teal-700/20'
-                        : 'bg-white/90 border-slate-200/90 hover:border-slate-300'
-                    }`}
-                  >
+                return (
+                  <React.Fragment key={block.id}>
+                    {showBarBefore && renderInsertBar()}
+                    <div
+                      ref={(el) => {
+                        blockRefs.current[idx] = el;
+                      }}
+                      className="space-y-1.5"
+                    >
+                      <div
+                        onClick={() => !isEditing && setSelectedBlockId(isSelected ? null : block.id)}
+                        className={`mx-auto max-w-xl rounded-xl border px-3.5 py-2.5 transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-white border-teal-700 ring-1 ring-teal-700/20'
+                            : 'bg-white/90 border-slate-200/90 hover:border-slate-300'
+                        }`}
+                      >
                     {isEditing ? (
                       <div
                         className="space-y-3"
@@ -831,10 +1022,24 @@ export default function ChatScriptComposer({
                         className="mt-2.5 pt-2 border-t border-slate-100 flex flex-wrap items-center justify-end gap-1"
                         onClick={(e) => e.stopPropagation()}
                       >
+                        {idx >= minInsertSlot && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              moveInsertBarTo(idx);
+                              setSelectedBlockId(null);
+                              inputRef.current?.focus();
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-teal-800 hover:bg-teal-50 rounded-lg cursor-pointer"
+                          >
+                            <CornerDownRight className="w-3.5 h-3.5" />
+                            <span>直前に挿入</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
-                            setInsertAfterIndex(idx);
+                            moveInsertBarTo(idx + 1);
                             setSelectedBlockId(null);
                             inputRef.current?.focus();
                           }}
@@ -873,7 +1078,7 @@ export default function ChatScriptComposer({
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleDeleteBlock(block)}
+                              onClick={() => handleDeleteBlock(block, idx)}
                               aria-label="削除"
                               className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
                             >
@@ -884,35 +1089,30 @@ export default function ChatScriptComposer({
                       </div>
                     )}
                   </div>
-
-                  {isInsertAnchor && (
-                    <div className="flex items-center justify-center gap-2 py-1 text-xs font-medium text-teal-800">
-                      <span>▼ ここに新しい行を挿入中</span>
-                      <button
-                        type="button"
-                        onClick={() => setInsertAfterIndex(null)}
-                        className="underline cursor-pointer"
-                      >
-                        末尾に戻す
-                      </button>
-                    </div>
-                  )}
                 </div>
+                </React.Fragment>
               );
             }
 
             // --- Narration Block ---
             if (block.kind === 'narration') {
               return (
-                <div key={block.id} className="space-y-1.5">
+                <React.Fragment key={block.id}>
+                  {showBarBefore && renderInsertBar()}
                   <div
-                    onClick={() => !isEditing && setSelectedBlockId(isSelected ? null : block.id)}
-                    className={`mx-auto max-w-xl rounded-xl px-4 py-2.5 text-sm leading-relaxed border transition-colors cursor-pointer ${
-                      isSelected
-                        ? 'bg-slate-200/80 border-teal-700 text-slate-900'
-                        : 'bg-slate-200/50 border-slate-200 text-slate-700 hover:border-slate-300'
-                    }`}
+                    ref={(el) => {
+                      blockRefs.current[idx] = el;
+                    }}
+                    className="space-y-1.5"
                   >
+                    <div
+                      onClick={() => !isEditing && setSelectedBlockId(isSelected ? null : block.id)}
+                      className={`mx-auto max-w-xl rounded-xl px-4 py-2.5 text-sm leading-relaxed border transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-slate-200/80 border-teal-700 text-slate-900'
+                          : 'bg-slate-200/50 border-slate-200 text-slate-700 hover:border-slate-300'
+                      }`}
+                    >
                     {isEditing ? (
                       <div className="space-y-2" onClick={(e) => e.stopPropagation()}>
                         <textarea
@@ -947,10 +1147,24 @@ export default function ChatScriptComposer({
                         className="mt-2 pt-2 border-t border-slate-300/60 flex flex-wrap items-center justify-end gap-1"
                         onClick={(e) => e.stopPropagation()}
                       >
+                        {idx >= minInsertSlot && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              moveInsertBarTo(idx);
+                              setSelectedBlockId(null);
+                              inputRef.current?.focus();
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-teal-800 hover:bg-white/80 rounded-lg cursor-pointer"
+                          >
+                            <CornerDownRight className="w-3.5 h-3.5" />
+                            <span>直前に挿入</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
-                            setInsertAfterIndex(idx);
+                            moveInsertBarTo(idx + 1);
                             setSelectedBlockId(null);
                             inputRef.current?.focus();
                           }}
@@ -987,7 +1201,7 @@ export default function ChatScriptComposer({
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleDeleteBlock(block)}
+                          onClick={() => handleDeleteBlock(block, idx)}
                           aria-label="削除"
                           className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
                         >
@@ -996,20 +1210,8 @@ export default function ChatScriptComposer({
                       </div>
                     )}
                   </div>
-
-                  {isInsertAnchor && (
-                    <div className="flex items-center justify-center gap-2 py-1 text-xs font-medium text-teal-800">
-                      <span>▼ ここに新しい行を挿入中</span>
-                      <button
-                        type="button"
-                        onClick={() => setInsertAfterIndex(null)}
-                        className="underline cursor-pointer"
-                      >
-                        末尾に戻す
-                      </button>
-                    </div>
-                  )}
                 </div>
+                </React.Fragment>
               );
             }
 
@@ -1022,7 +1224,14 @@ export default function ChatScriptComposer({
             const isRight = charCfg?.position === 'right';
 
             return (
-              <div key={block.id} className="space-y-1.5">
+              <React.Fragment key={block.id}>
+                {showBarBefore && renderInsertBar()}
+                <div
+                  ref={(el) => {
+                    blockRefs.current[idx] = el;
+                  }}
+                  className="space-y-1.5"
+                >
                 <div
                   className={`flex items-start gap-2.5 ${
                     isRight ? 'flex-row-reverse' : 'flex-row'
@@ -1137,10 +1346,24 @@ export default function ChatScriptComposer({
                         className="mt-2.5 pt-2 border-t border-slate-200/70 flex flex-wrap items-center justify-end gap-1"
                         onClick={(e) => e.stopPropagation()}
                       >
+                        {idx >= minInsertSlot && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              moveInsertBarTo(idx);
+                              setSelectedBlockId(null);
+                              inputRef.current?.focus();
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-teal-800 hover:bg-teal-50 rounded-lg cursor-pointer"
+                          >
+                            <CornerDownRight className="w-3.5 h-3.5" />
+                            <span>直前に挿入</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
-                            setInsertAfterIndex(idx);
+                            moveInsertBarTo(idx + 1);
                             setSelectedBlockId(null);
                             inputRef.current?.focus();
                           }}
@@ -1177,7 +1400,7 @@ export default function ChatScriptComposer({
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleDeleteBlock(block)}
+                          onClick={() => handleDeleteBlock(block, idx)}
                           aria-label="削除"
                           className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
                         >
@@ -1187,24 +1410,14 @@ export default function ChatScriptComposer({
                     )}
                   </div>
                 </div>
-
-                {isInsertAnchor && (
-                  <div className="flex items-center justify-center gap-2 py-1 text-xs font-medium text-teal-800">
-                    <span>▼ ここに新しい行を挿入中</span>
-                    <button
-                      type="button"
-                      onClick={() => setInsertAfterIndex(null)}
-                      className="underline cursor-pointer"
-                    >
-                      末尾に戻す
-                    </button>
-                  </div>
-                )}
               </div>
+              </React.Fragment>
             );
-          })
+          })}
+          {effectiveInsertSlot === blocks.length && renderInsertBar()}
+          </>
         )}
-        <div ref={timelineEndRef} className="h-2" />
+        <div className="h-2" />
       </div>
 
       {/* Bottom Thumb-Zone Composer Dock */}
@@ -1315,6 +1528,28 @@ export default function ChatScriptComposer({
             </div>
 
             <div className="flex items-center gap-2 shrink-0 tabular-nums">
+              {!isAtDefaultBottom && (
+                <div className="inline-flex items-center gap-1.5 text-teal-800 font-semibold">
+                  <button
+                    type="button"
+                    onClick={scrollToInsertBar}
+                    className="hover:underline cursor-pointer"
+                    title="挿入バーの位置へスクロール"
+                  >
+                    途中挿入中
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomInsertSlot(null);
+                      scrollToInsertBar();
+                    }}
+                    className="text-slate-600 hover:text-slate-900 underline font-normal cursor-pointer"
+                  >
+                    {hasTrailingEnd ? 'おわり手前へ' : '末尾へ'}
+                  </button>
+                </div>
+              )}
               {alternateEnabled && selectedSpeaker !== NARRATION_KEY && partnerSpeaker && (
                 <span className="hidden sm:inline text-teal-700">
                   次: {partnerSpeaker}

@@ -367,6 +367,51 @@ export function insertSnippetIntoScript(
 }
 
 /**
+ * Insert a new snippet at an explicit slot index (0..blocks.length),
+ * where slot k inserts immediately before blocks[k] (and after blocks[k - 1]).
+ */
+export function insertSnippetAtSlot(
+  content: string,
+  snippet: string,
+  blocks: ScriptBlock[],
+  slotIndex: number
+): string {
+  const lines = content ? content.split(/\r?\n/) : [];
+  const snippetLines = snippet.split(/\r?\n/);
+
+  if (blocks.length === 0 || (lines.length === 1 && lines[0].trim() === '')) {
+    return snippet;
+  }
+
+  const clamped = Math.max(0, Math.min(slotIndex, blocks.length));
+
+  if (clamped === 0) {
+    lines.splice(blocks[0].startLine, 0, ...snippetLines);
+    return lines.join('\n');
+  }
+
+  if (clamped === blocks.length) {
+    const last = blocks[blocks.length - 1];
+    lines.splice(last.endLine + 1, 0, ...snippetLines);
+    return lines.join('\n');
+  }
+
+  const nextBlock = blocks[clamped];
+  if (nextBlock && (nextBlock.kind === 'end' || nextBlock.kind === 'continue')) {
+    let insertAt = nextBlock.startLine;
+    while (insertAt > 0 && lines[insertAt - 1].trim() === '') {
+      insertAt--;
+    }
+    lines.splice(insertAt, 0, ...snippetLines);
+    return lines.join('\n');
+  }
+
+  const prevBlock = blocks[clamped - 1];
+  lines.splice(prevBlock.endLine + 1, 0, ...snippetLines);
+  return lines.join('\n');
+}
+
+/**
  * Replace an existing block's raw lines with updated text.
  */
 export function replaceScriptBlock(
