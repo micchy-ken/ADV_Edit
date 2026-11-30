@@ -12,6 +12,7 @@ import {
   ArrowUp,
   ArrowUpDown,
   FileText,
+  Play,
   Plus,
   RefreshCw,
   Search,
@@ -27,6 +28,7 @@ interface ScenarioListViewProps {
   activeDraftId: string | null;
   isLoadingDrafts: boolean;
   draftsError: string | null;
+  onPlayDraft: (draftId: string) => void;
   onOpenDraft: (draftId: string) => void;
   onToggleArchive: (draftId: string, archived: boolean) => Promise<void> | void;
   onDeleteDraft: (draftId: string) => void;
@@ -55,6 +57,7 @@ export default function ScenarioListView({
   activeDraftId,
   isLoadingDrafts,
   draftsError,
+  onPlayDraft,
   onOpenDraft,
   onToggleArchive,
   onDeleteDraft,
@@ -380,7 +383,7 @@ export default function ScenarioListView({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600">
-                  <th className="py-3 pl-5 pr-3 w-[18%] whitespace-nowrap">
+                  <th className="py-3 pl-5 pr-3 w-[16%] whitespace-nowrap">
                     <button
                       type="button"
                       onClick={() => handleSort('assetId')}
@@ -390,7 +393,7 @@ export default function ScenarioListView({
                       {renderSortIcon('assetId')}
                     </button>
                   </th>
-                  <th className="py-3 px-3 w-[34%]">
+                  <th className="py-3 px-3 w-[30%]">
                     <button
                       type="button"
                       onClick={() => handleSort('title')}
@@ -420,7 +423,7 @@ export default function ScenarioListView({
                       {renderSortIcon('updatedAt')}
                     </button>
                   </th>
-                  <th className="py-3 pl-3 pr-5 w-[16%] text-right whitespace-nowrap">
+                  <th className="py-3 pl-3 pr-5 w-[22%] text-right whitespace-nowrap">
                     操作
                   </th>
                 </tr>
@@ -483,6 +486,15 @@ export default function ScenarioListView({
                           </div>
                         ) : (
                           <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onPlayDraft(draft.id)}
+                              title="本番環境で再生"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer"
+                            >
+                              <Play className="w-3 h-3 fill-current" />
+                              <span>再生</span>
+                            </button>
                             <button
                               type="button"
                               onClick={() => onOpenDraft(draft.id)}
@@ -597,6 +609,14 @@ export default function ScenarioListView({
                       </>
                     ) : (
                       <>
+                        <button
+                          type="button"
+                          onClick={() => onPlayDraft(draft.id)}
+                          className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+                        >
+                          <Play className="w-3 h-3 fill-current" />
+                          <span>再生</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => onOpenDraft(draft.id)}

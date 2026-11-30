@@ -69,7 +69,7 @@ export default function App() {
   const [draftsError, setDraftsError] = useState<string | null>(null);
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
   const [view, setView] = useState<AppView>('list');
-  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+  const [previewDraftId, setPreviewDraftId] = useState<string | null>(null);
 
   // Auto-save state
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
@@ -82,6 +82,11 @@ export default function App() {
   const activeDraft = useMemo(
     () => drafts.find((d) => d.id === activeDraftId) ?? null,
     [drafts, activeDraftId]
+  );
+
+  const previewDraft = useMemo(
+    () => drafts.find((d) => d.id === previewDraftId) ?? null,
+    [drafts, previewDraftId]
   );
 
   const triggerUnauthorizedPrompt = useCallback((message: string) => {
@@ -416,7 +421,11 @@ export default function App() {
 
   const handleOpenPreview = () => {
     if (!activeDraft) return;
-    setIsPreviewOpen(true);
+    setPreviewDraftId(activeDraft.id);
+  };
+
+  const handlePlayDraft = (draftId: string) => {
+    setPreviewDraftId(draftId);
   };
 
   const handleOpenKeySettings = () => {
@@ -552,6 +561,7 @@ export default function App() {
             activeDraftId={activeDraftId}
             isLoadingDrafts={isLoadingDrafts}
             draftsError={draftsError}
+            onPlayDraft={handlePlayDraft}
             onOpenDraft={handleOpenDraft}
             onToggleArchive={handleToggleArchiveDraft}
             onDeleteDraft={handleDeleteDraft}
@@ -562,12 +572,12 @@ export default function App() {
       </div>
 
       {/* Production Environment Preview Modal */}
-      {activeDraft && (
+      {previewDraft && (
         <ProductionPreviewModal
-          isOpen={isPreviewOpen}
-          title={activeDraft.title}
-          content={activeDraft.content}
-          onClose={() => setIsPreviewOpen(false)}
+          isOpen={Boolean(previewDraft)}
+          title={previewDraft.title}
+          content={previewDraft.content}
+          onClose={() => setPreviewDraftId(null)}
         />
       )}
 
