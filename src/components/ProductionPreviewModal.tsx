@@ -4,16 +4,14 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  PRODUCTION_PLAYER_ORIGIN,
-  PRODUCTION_PLAYER_URL,
-} from '../services/githubScenarioSync';
+import type { PlayerTargetConfig } from '../services/githubScenarioSync';
 import { ExternalLink, Monitor, RotateCcw, Smartphone, X } from 'lucide-react';
 
 interface ProductionPreviewModalProps {
   isOpen: boolean;
   title: string;
   content: string;
+  playerTarget: PlayerTargetConfig;
   onClose: () => void;
 }
 
@@ -21,6 +19,7 @@ export default function ProductionPreviewModal({
   isOpen,
   title,
   content,
+  playerTarget,
   onClose,
 }: ProductionPreviewModalProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -37,9 +36,9 @@ export default function ProductionPreviewModal({
         action: 'play-scenario',
         content,
       },
-      PRODUCTION_PLAYER_ORIGIN
+      playerTarget.playerOrigin
     );
-  }, [content]);
+  }, [content, playerTarget.playerOrigin]);
 
   // Close on Escape key
   useEffect(() => {
@@ -57,13 +56,13 @@ export default function ProductionPreviewModal({
     if (isOpen) {
       setIsReady(false);
     }
-  }, [isOpen, reloadSeed]);
+  }, [isOpen, reloadSeed, playerTarget.id]);
 
   if (!isOpen) return null;
 
   // Empty ?content= puts production Adv_Player straight into clean player-only mode
   // without triggering URL scraping, then accepts unlimited-length scripts via postMessage.
-  const iframeSrc = `${PRODUCTION_PLAYER_URL}?content=&preview_ts=${reloadSeed}`;
+  const iframeSrc = `${playerTarget.playerUrl}?content=&preview_ts=${reloadSeed}`;
 
   const handleIframeLoad = () => {
     // Dispatch immediately and once more after React listener hydration inside iframe
@@ -91,7 +90,7 @@ export default function ProductionPreviewModal({
         <div className="min-w-0 flex items-center gap-3">
           <span className="text-sm font-semibold truncate">{title || 'プレビュー'}</span>
           <span className="hidden sm:inline text-xs text-slate-400 whitespace-nowrap">
-            本番環境連携 · towaz-pfs.github.io/Adv_Player
+            本番環境連携 · {playerTarget.displayHost}
           </span>
         </div>
 
@@ -134,7 +133,7 @@ export default function ProductionPreviewModal({
           </button>
 
           <a
-            href={PRODUCTION_PLAYER_URL}
+            href={playerTarget.playerUrl}
             target="_blank"
             rel="noopener noreferrer"
             aria-label="本番プレイヤーを新しいタブで開く"
@@ -165,7 +164,7 @@ export default function ProductionPreviewModal({
           }`}
         >
           <iframe
-            key={reloadSeed}
+            key={`${playerTarget.id}-${reloadSeed}`}
             ref={iframeRef}
             src={iframeSrc}
             title="Adv_Player 本番プレビュー"

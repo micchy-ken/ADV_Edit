@@ -6,19 +6,22 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  // 0. API: Fetch latest scenarios.ts from towaz-pfs/Adv_Player public GitHub repo (fallback for restricted browsers)
-  app.get("/api/github-scenarios", async (_req, res) => {
+  // 0. API: Fetch latest scenarios.ts from allowlisted Adv_Player public GitHub repo (fallback for restricted browsers)
+  const ALLOWED_GITHUB_OWNERS = new Set(["towaz-pfs", "micchy-ken"]);
+  app.get("/api/github-scenarios", async (req, res) => {
+    const requestedOwner = typeof req.query.owner === "string" ? req.query.owner : "towaz-pfs";
+    const owner = ALLOWED_GITHUB_OWNERS.has(requestedOwner) ? requestedOwner : "towaz-pfs";
     const branches = ["main", "master"];
     const cacheBuster = Date.now();
     for (const branch of branches) {
-      const rawUrl = `https://raw.githubusercontent.com/towaz-pfs/Adv_Player/${branch}/src/data/scenarios.ts?t=${cacheBuster}`;
+      const rawUrl = `https://raw.githubusercontent.com/${owner}/Adv_Player/${branch}/src/data/scenarios.ts?t=${cacheBuster}`;
       try {
         const response = await fetch(rawUrl, {
           headers: { "Cache-Control": "no-cache" },
         });
         if (response.ok) {
           const sourceCode = await response.text();
-          return res.json({ success: true, branch, sourceCode });
+          return res.json({ success: true, owner, branch, sourceCode });
         }
       } catch {
         // Try next branch

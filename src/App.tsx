@@ -7,7 +7,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AssetSyncState, EditorDraft, SaveStatus, ScenarioConfig } from './types';
 import { DEFAULT_SCENARIOS } from './data/scenarios';
 import {
+  getPlayerTargetConfig,
+  getStoredPlayerTargetId,
   loadCachedScenarios,
+  PlayerTargetId,
+  setStoredPlayerTargetId,
   syncScenariosFromGitHub,
 } from './services/githubScenarioSync';
 import {
@@ -46,7 +50,21 @@ interface PendingSavePayload {
 const AUTO_SAVE_DELAY_MS = 1000;
 
 export default function App() {
-  const initialCached = useMemo(() => loadCachedScenarios(), []);
+  const [playerTargetId, setPlayerTargetId] = useState<PlayerTargetId>(() =>
+    getStoredPlayerTargetId()
+  );
+  const playerTargetIdRef = useRef<PlayerTargetId>(playerTargetId);
+  playerTargetIdRef.current = playerTargetId;
+
+  const playerTarget = useMemo(
+    () => getPlayerTargetConfig(playerTargetId),
+    [playerTargetId]
+  );
+
+  const initialCached = useMemo(
+    () => loadCachedScenarios(getStoredPlayerTargetId()),
+    []
+  );
 
   const [scenarios, setScenarios] = useState<Record<string, ScenarioConfig>>(
     () => initialCached?.scenarios || DEFAULT_SCENARIOS
@@ -107,14 +125,18 @@ export default function App() {
     setShowKeyModal(true);
   }, []);
 
-  const handleSyncGitHub = useCallback(async () => {
+  const handleSyncGitHub = useCallback(async (targetIdOverride?: PlayerTargetId) => {
+    const targetId = targetIdOverride ?? playerTargetIdRef.current;
     setSyncState((prev) => ({
       ...prev,
       status: 'syncing',
       errorMessage: null,
     }));
 
-    const result = await syncScenariosFromGitHub();
+    const result = await syncScenariosFromGitHub(targetId);
+    // Ignore stale response if the user switched targets while syncing
+    if (playerTargetIdRef.current !== targetId) return;
+
     setScenarios(result.scenarios);
     setSyncState({
       status: result.error ? 'error' : 'ready',
@@ -239,13 +261,52 @@ export default function App() {
     };
   }, []);
 
-  const handleSubmitAccessKey = async (enteredKey: string) => {
+  const handleSubmitAccessKey = async (
+    enteredKey: string,
+    selectedTargetId: PlayerTargetId
+  ) => {
+    const trimmedKey = enteredKey.trim();
+    const targetChanged = selectedTargetId !== playerTargetIdRef.current;
+
+    const applyTargetSelection = () => {
+      setStoredPlayerTargetId(selectedTargetId);
+      setPlayerTargetId(selectedTargetId);
+      playerTargetIdRef.current = selectedTargetId;
+      if (targetChanged) {
+        const cached = loadCachedScenarios(selectedTargetId);
+        if (cached) {
+          setScenarios(cached.scenarios);
+          setSyncState({
+            status: 'idle',
+            source: 'cache',
+            branch: cached.branch,
+            syncedAt: cached.syncedAt,
+            errorMessage: null,
+            scenarioCount: Object.keys(cached.scenarios).length,
+          });
+        }
+        void handleSyncGitHub(selectedTargetId);
+      }
+    };
+
+    // In voluntary settings modal mode, allow switching player target without re-entering access key
+    if (!trimmedKey) {
+      if (hasAccessKey && canDismissKeyModal) {
+        applyTargetSelection();
+        setShowKeyModal(false);
+        setAuthReasonMessage(null);
+        setAuthErrorMessage(null);
+      }
+      return;
+    }
+
     setIsVerifyingKey(true);
     setAuthErrorMessage(null);
     try {
       // Verify key against PostgREST before saving to localStorage
-      const loaded = await draftRepository.list(scenariosRef.current, enteredKey);
-      setStoredAccessKey(enteredKey);
+      const loaded = await draftRepository.list(scenariosRef.current, trimmedKey);
+      setStoredAccessKey(trimmedKey);
+      applyTargetSelection();
       setHasAccessKey(true);
       setShowKeyModal(false);
       setAuthReasonMessage(null);
@@ -468,6 +529,7 @@ export default function App() {
     return (
       <AccessKeyScreen
         mode="fullscreen"
+        playerTargetId={playerTargetId}
         reasonMessage={authReasonMessage}
         isSubmitting={isVerifyingKey}
         errorMessage={authErrorMessage}
@@ -619,7 +681,7 @@ export default function App() {
                     className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
                   >
                     <KeyRound className="w-4 h-4 shrink-0" />
-                    <span>キー変更</span>
+                    <span>接続・キー設定</span>
                   </button>
                 </div>
               </>
@@ -669,7 +731,7 @@ export default function App() {
 
           <button
             type="button"
-            onClick={handleSyncGitHub}
+            onClick={() => handleSyncGitHub()}
             disabled={syncState.status === 'syncing'}
             className="py-1 hover:text-slate-900 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
@@ -681,7 +743,7 @@ export default function App() {
             onClick={handleOpenKeySettings}
             className="py-1 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            キー変更
+            接続・キー設定
           </button>
         </nav>
 
@@ -709,7 +771,7 @@ export default function App() {
             isCreatingDraft={isCreatingDraft}
             draftsError={draftsError}
             onSelectAssetForNewDraft={handleSelectAssetForNewDraft}
-            onSyncNow={handleSyncGitHub}
+            onSyncNow={() => handleSyncGitHub()}
           />
         ) : view === 'editor' && activeDraft ? (
           <ScriptEditorWorkspace
@@ -744,14 +806,16 @@ export default function App() {
           isOpen={Boolean(previewDraft)}
           title={previewDraft.title}
           content={previewDraft.content}
+          playerTarget={playerTarget}
           onClose={() => setPreviewDraftId(null)}
         />
       )}
 
-      {/* Re-entry / Change Access Key Modal (triggers automatically on HTTP 401) */}
+      {/* Re-entry / Change Access Key & Player Target Modal (triggers automatically on HTTP 401) */}
       {showKeyModal && (
         <AccessKeyScreen
           mode="modal"
+          playerTargetId={playerTargetId}
           reasonMessage={authReasonMessage}
           isSubmitting={isVerifyingKey}
           errorMessage={authErrorMessage}

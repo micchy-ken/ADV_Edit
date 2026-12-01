@@ -6,12 +6,78 @@
 import { CharacterConfig, ItemConfig, ScenarioConfig } from '../types';
 import { DEFAULT_SCENARIOS } from '../data/scenarios';
 
-export const GITHUB_OWNER = 'towaz-pfs';
-export const GITHUB_REPO = 'Adv_Player';
-export const PRODUCTION_PLAYER_URL = 'https://towaz-pfs.github.io/Adv_Player/';
-export const PRODUCTION_PLAYER_ORIGIN = 'https://towaz-pfs.github.io';
+export type PlayerTargetId = 'towaz-pfs' | 'micchy-ken';
 
-const CACHE_KEY = 'adv-editor-github-scenarios-cache-towaz-pfs-v1';
+export interface PlayerTargetConfig {
+  id: PlayerTargetId;
+  label: string;
+  githubOwner: string;
+  githubRepo: string;
+  playerUrl: string;
+  playerOrigin: string;
+  displayHost: string;
+}
+
+export const PLAYER_TARGETS: Record<PlayerTargetId, PlayerTargetConfig> = {
+  'towaz-pfs': {
+    id: 'towaz-pfs',
+    label: 'towaz-pfs',
+    githubOwner: 'towaz-pfs',
+    githubRepo: 'Adv_Player',
+    playerUrl: 'https://towaz-pfs.github.io/Adv_Player/',
+    playerOrigin: 'https://towaz-pfs.github.io',
+    displayHost: 'towaz-pfs.github.io/Adv_Player',
+  },
+  'micchy-ken': {
+    id: 'micchy-ken',
+    label: 'micchy-ken',
+    githubOwner: 'micchy-ken',
+    githubRepo: 'Adv_Player',
+    playerUrl: 'https://micchy-ken.github.io/Adv_Player/',
+    playerOrigin: 'https://micchy-ken.github.io',
+    displayHost: 'micchy-ken.github.io/Adv_Player',
+  },
+};
+
+export const PLAYER_TARGET_LIST: PlayerTargetConfig[] = [
+  PLAYER_TARGETS['towaz-pfs'],
+  PLAYER_TARGETS['micchy-ken'],
+];
+
+export const DEFAULT_PLAYER_TARGET_ID: PlayerTargetId = 'towaz-pfs';
+export const PLAYER_TARGET_STORAGE_KEY = 'adv_editor_player_target';
+
+export function isValidPlayerTargetId(value: string | null): value is PlayerTargetId {
+  return value === 'towaz-pfs' || value === 'micchy-ken';
+}
+
+export function getStoredPlayerTargetId(): PlayerTargetId {
+  try {
+    const stored = window.localStorage.getItem(PLAYER_TARGET_STORAGE_KEY);
+    if (isValidPlayerTargetId(stored)) {
+      return stored;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return DEFAULT_PLAYER_TARGET_ID;
+}
+
+export function setStoredPlayerTargetId(targetId: PlayerTargetId): void {
+  try {
+    window.localStorage.setItem(PLAYER_TARGET_STORAGE_KEY, targetId);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function getPlayerTargetConfig(targetId: PlayerTargetId): PlayerTargetConfig {
+  return PLAYER_TARGETS[targetId] ?? PLAYER_TARGETS[DEFAULT_PLAYER_TARGET_ID];
+}
+
+export function getCacheKeyForTarget(targetId: PlayerTargetId): string {
+  return `adv-editor-github-scenarios-cache-${targetId}-v1`;
+}
 
 interface CachedScenariosPayload {
   scenarios: Record<string, ScenarioConfig>;
@@ -30,7 +96,11 @@ export interface SyncScenariosResult {
 /**
  * Resolve a relative import path inside `src/data/scenarios.ts` to a raw GitHub URL.
  */
-function resolveRepoAssetUrl(importPath: string, branch: string): string {
+function resolveRepoAssetUrl(
+  importPath: string,
+  branch: string,
+  target: PlayerTargetConfig
+): string {
   const trimmed = importPath.trim();
   if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('data:')) {
     return trimmed;
@@ -50,20 +120,24 @@ function resolveRepoAssetUrl(importPath: string, branch: string): string {
   }
 
   const normalizedPath = baseParts.join('/');
-  return `https://raw.githubusercontent.com/${GITHUB_OWNER}/${GITHUB_REPO}/${branch}/${normalizedPath}`;
+  return `https://raw.githubusercontent.com/${target.githubOwner}/${target.githubRepo}/${branch}/${normalizedPath}`;
 }
 
 /**
  * Extract `import VarName from '...';` declarations and resolve them to GitHub raw URLs.
  */
-function extractImportMap(sourceCode: string, branch: string): Map<string, string> {
+function extractImportMap(
+  sourceCode: string,
+  branch: string,
+  target: PlayerTargetConfig
+): Map<string, string> {
   const map = new Map<string, string>();
   const importRegex = /^\s*import\s+([A-Za-z_$][\w$]*)\s+from\s+['"]([^'"]+)['"]\s*;?/gm;
 
   let match: RegExpExecArray | null;
   while ((match = importRegex.exec(sourceCode)) !== null) {
     const [, identifier, relativePath] = match;
-    map.set(identifier, resolveRepoAssetUrl(relativePath, branch));
+    map.set(identifier, resolveRepoAssetUrl(relativePath, branch, target));
   }
 
   return map;
@@ -296,9 +370,10 @@ class ObjectLiteralParser {
  */
 export function parseScenariosTypeScript(
   sourceCode: string,
-  branch: string
+  branch: string,
+  target: PlayerTargetConfig = getPlayerTargetConfig(getStoredPlayerTargetId())
 ): Record<string, ScenarioConfig> {
-  const importMap = extractImportMap(sourceCode, branch);
+  const importMap = extractImportMap(sourceCode, branch, target);
   const declMatch = sourceCode.match(
     /export\s+const\s+DEFAULT_SCENARIOS(?:\s*:\s*[^=]+)?\s*=\s*\{/
   );
@@ -383,9 +458,11 @@ export function parseScenariosTypeScript(
   return scenarios;
 }
 
-export function loadCachedScenarios(): CachedScenariosPayload | null {
+export function loadCachedScenarios(
+  targetId: PlayerTargetId = getStoredPlayerTargetId()
+): CachedScenariosPayload | null {
   try {
-    const raw = window.localStorage.getItem(CACHE_KEY);
+    const raw = window.localStorage.getItem(getCacheKeyForTarget(targetId));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as CachedScenariosPayload;
     if (parsed && parsed.scenarios && Object.keys(parsed.scenarios).length > 0) {
@@ -397,9 +474,12 @@ export function loadCachedScenarios(): CachedScenariosPayload | null {
   return null;
 }
 
-function saveCachedScenarios(payload: CachedScenariosPayload): void {
+function saveCachedScenarios(
+  payload: CachedScenariosPayload,
+  targetId: PlayerTargetId
+): void {
   try {
-    window.localStorage.setItem(CACHE_KEY, JSON.stringify(payload));
+    window.localStorage.setItem(getCacheKeyForTarget(targetId), JSON.stringify(payload));
   } catch {
     // Ignore storage quota errors
   }
@@ -409,24 +489,27 @@ function saveCachedScenarios(payload: CachedScenariosPayload): void {
  * Fetch and parse the latest scenarios.ts directly from public GitHub repo
  * (with server proxy fallback and local cache/bundled fallback).
  */
-export async function syncScenariosFromGitHub(): Promise<SyncScenariosResult> {
+export async function syncScenariosFromGitHub(
+  targetId: PlayerTargetId = getStoredPlayerTargetId()
+): Promise<SyncScenariosResult> {
+  const target = getPlayerTargetConfig(targetId);
   const branches = ['main', 'master'];
   const cacheBuster = Date.now();
   let lastError = '';
 
   // 1. Direct browser fetch from raw.githubusercontent.com (CORS-enabled)
   for (const branch of branches) {
-    const url = `https://raw.githubusercontent.com/${GITHUB_OWNER}/${GITHUB_REPO}/${branch}/src/data/scenarios.ts?t=${cacheBuster}`;
+    const url = `https://raw.githubusercontent.com/${target.githubOwner}/${target.githubRepo}/${branch}/src/data/scenarios.ts?t=${cacheBuster}`;
     try {
       const res = await fetch(url, { cache: 'no-store' });
       if (!res.ok) {
-        lastError = `GitHub (${branch}) HTTP ${res.status}`;
+        lastError = `GitHub (${target.githubOwner}/${branch}) HTTP ${res.status}`;
         continue;
       }
       const sourceCode = await res.text();
-      const scenarios = parseScenariosTypeScript(sourceCode, branch);
+      const scenarios = parseScenariosTypeScript(sourceCode, branch, target);
       const syncedAt = new Date().toISOString();
-      saveCachedScenarios({ scenarios, branch, syncedAt });
+      saveCachedScenarios({ scenarios, branch, syncedAt }, target.id);
       return { scenarios, source: 'github', branch, syncedAt };
     } catch (err: unknown) {
       lastError = err instanceof Error ? err.message : String(err);
@@ -435,7 +518,10 @@ export async function syncScenariosFromGitHub(): Promise<SyncScenariosResult> {
 
   // 2. Fallback via local Express server endpoint (if running full-stack server)
   try {
-    const res = await fetch(`/api/github-scenarios?t=${cacheBuster}`, { cache: 'no-store' });
+    const res = await fetch(
+      `/api/github-scenarios?owner=${encodeURIComponent(target.githubOwner)}&t=${cacheBuster}`,
+      { cache: 'no-store' }
+    );
     if (res.ok) {
       const data = (await res.json()) as {
         success?: boolean;
@@ -443,9 +529,9 @@ export async function syncScenariosFromGitHub(): Promise<SyncScenariosResult> {
         branch?: string;
       };
       if (data.success && data.sourceCode && data.branch) {
-        const scenarios = parseScenariosTypeScript(data.sourceCode, data.branch);
+        const scenarios = parseScenariosTypeScript(data.sourceCode, data.branch, target);
         const syncedAt = new Date().toISOString();
-        saveCachedScenarios({ scenarios, branch: data.branch, syncedAt });
+        saveCachedScenarios({ scenarios, branch: data.branch, syncedAt }, target.id);
         return { scenarios, source: 'github', branch: data.branch, syncedAt };
       }
     }
@@ -454,7 +540,7 @@ export async function syncScenariosFromGitHub(): Promise<SyncScenariosResult> {
   }
 
   // 3. Fallback to cached GitHub data
-  const cached = loadCachedScenarios();
+  const cached = loadCachedScenarios(target.id);
   if (cached) {
     return {
       scenarios: cached.scenarios,
