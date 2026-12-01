@@ -7,45 +7,33 @@ import React, { useMemo, useState } from 'react';
 import { ScenarioConfig } from '../types';
 import SafeImage from './SafeImage';
 import {
-  Check,
-  Image as ImageIcon,
-  Layers,
-  Link as LinkIcon,
-  Package,
-  Plus,
-  Sparkles,
-  Type,
-  Users,
-} from 'lucide-react';
+  SharedSceneInsertPanel,
+  SharedStructureEffectsPanel,
+} from './SharedInsertPanels';
+import { Check, Users } from 'lucide-react';
 
 export type InsertMode = 'line' | 'inline' | 'title-block';
 
 interface InsertionPaletteProps {
   scenarios: Record<string, ScenarioConfig>;
   activeAssetId: string;
+  defaultTitle?: string;
   onChangeActiveAsset: (assetId: string) => void;
   onInsert: (snippet: string, options?: { mode?: InsertMode; cursorOffsetFromEnd?: number }) => void;
 }
 
 type PaletteTab = 'characters' | 'scenes' | 'structure';
 
-const SOLID_COLOR_SCENES = [
-  { key: '黒', label: '黒背景（暗転）', swatch: '#0f172a', text: '#ffffff' },
-  { key: '白', label: '白背景（フラッシュ）', swatch: '#ffffff', text: '#0f172a' },
-];
-
 export default function InsertionPalette({
   scenarios,
   activeAssetId,
+  defaultTitle,
   onChangeActiveAsset,
   onInsert,
 }: InsertionPaletteProps) {
   const [activeTab, setActiveTab] = useState<PaletteTab>('characters');
   const [selectedCast, setSelectedCast] = useState<string[]>([]);
   const [crossAssetId, setCrossAssetId] = useState<string>('');
-  const [sceneTelop, setSceneTelop] = useState<string>('');
-  const [titleInput, setTitleInput] = useState<string>('');
-  const [continueUrl, setContinueUrl] = useState<string>('');
 
   const assetIds = useMemo(() => Object.keys(scenarios), [scenarios]);
   const activeAsset = scenarios[activeAssetId] || scenarios[assetIds[0]];
@@ -54,29 +42,6 @@ export default function InsertionPalette({
     () => (activeAsset ? Object.values(activeAsset.characters) : []),
     [activeAsset]
   );
-
-  const scenes = useMemo(
-    () => (activeAsset ? Object.entries(activeAsset.scenes) : []),
-    [activeAsset]
-  );
-
-  // Collect items from active asset first, then all other assets so none are hidden
-  const allItems = useMemo(() => {
-    const result: { assetId: string; key: string; name: string; imageUrl: string; isCurrent: boolean }[] = [];
-    for (const scenario of Object.values(scenarios)) {
-      if (!scenario.items) continue;
-      for (const item of Object.values(scenario.items)) {
-        result.push({
-          assetId: scenario.id,
-          key: item.key,
-          name: item.name,
-          imageUrl: item.imageUrl,
-          isCurrent: scenario.id === activeAsset?.id,
-        });
-      }
-    }
-    return result.sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent));
-  }, [scenarios, activeAsset]);
 
   const crossAsset = crossAssetId ? scenarios[crossAssetId] : undefined;
 
@@ -100,28 +65,6 @@ export default function InsertionPalette({
   const handleInsertSimultaneousDialogue = () => {
     if (selectedCast.length === 0) return;
     onInsert(`${selectedCast.join('、')}: `, { mode: 'line' });
-  };
-
-  const handleInsertScene = (sceneKey: string) => {
-    const cleanTelop = sceneTelop.trim();
-    const tag = cleanTelop ? `【シーン】${sceneKey}「${cleanTelop}」` : `【シーン】${sceneKey}`;
-    onInsert(tag, { mode: 'line' });
-    if (cleanTelop) {
-      setSceneTelop('');
-    }
-  };
-
-  const handleInsertTitle = () => {
-    const text = titleInput.trim() || '新しいタイトル';
-    onInsert(`【タイトル】\n${text}`, { mode: 'line' });
-    setTitleInput('');
-  };
-
-  const handleInsertContinue = () => {
-    const url = continueUrl.trim();
-    const snippet = url ? `【続く】\n${url}` : '【続く】\nhttps://';
-    onInsert(snippet, { mode: 'line' });
-    if (url) setContinueUrl('');
   };
 
   if (!activeAsset) {
@@ -334,16 +277,6 @@ export default function InsertionPalette({
                           </div>
                         </div>
                       </button>
-
-                      {/* Quick Spotlight Button */}
-                      <button
-                        type="button"
-                        onClick={() => onInsert(`【スポット】${char.key}`, { mode: 'line' })}
-                        title={`【スポット】${char.key} を挿入`}
-                        className="px-2 py-1.5 text-xs font-medium text-slate-600 hover:text-teal-800 hover:bg-slate-100 rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        スポット
-                      </button>
                     </div>
                   );
                 })}
@@ -421,227 +354,24 @@ export default function InsertionPalette({
           </>
         )}
 
-        {/* TAB 2: SCENES */}
+        {/* TAB 2: SCENES (Shared with Chat Mode) */}
         {activeTab === 'scenes' && (
-          <div className="space-y-5">
-            {/* Optional Telop Input */}
-            <div className="space-y-1.5">
-              <label htmlFor="scene-telop-input" className="block text-xs font-semibold text-slate-700">
-                中央テロップ（任意）
-              </label>
-              <input
-                id="scene-telop-input"
-                type="text"
-                value={sceneTelop}
-                onChange={(e) => setSceneTelop(e.target.value)}
-                placeholder="例: 第1話 はじまり（空欄なら背景のみ）"
-                className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:border-teal-700"
-              />
-            </div>
-
-            {/* Active Asset Scenes */}
-            <div className="space-y-2.5">
-              <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                <ImageIcon className="w-3.5 h-3.5 text-slate-500" />
-                <span>{activeAsset.id} のシーン背景</span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                {scenes.map(([sceneKey, sceneUrl]) => (
-                  <button
-                    key={sceneKey}
-                    type="button"
-                    onClick={() => handleInsertScene(sceneKey)}
-                    className="group text-left rounded-lg border border-slate-200 overflow-hidden bg-white hover:border-teal-700 transition-colors cursor-pointer"
-                  >
-                    <div className="relative aspect-video bg-slate-900 overflow-hidden">
-                      <SafeImage
-                        src={sceneUrl}
-                        alt={sceneKey}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                      />
-                    </div>
-                    <div className="px-2.5 py-2">
-                      <div className="text-xs font-semibold text-slate-900 truncate">
-                        {sceneKey}
-                      </div>
-                      <div className="text-[11px] font-mono text-slate-500 truncate">
-                        【シーン】{sceneKey}
-                      </div>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Built-in Color Backdrops */}
-            <div className="pt-4 border-t border-slate-200 space-y-2.5">
-              <div className="text-xs font-semibold text-slate-700">単色背景（共通演出）</div>
-              <div className="grid grid-cols-2 gap-2.5">
-                {SOLID_COLOR_SCENES.map((bg) => (
-                  <button
-                    key={bg.key}
-                    type="button"
-                    onClick={() => handleInsertScene(bg.key)}
-                    className="flex items-center gap-2.5 p-2.5 rounded-lg border border-slate-200 bg-white hover:border-teal-700 transition-colors cursor-pointer text-left"
-                  >
-                    <span
-                      className="w-7 h-7 rounded border border-slate-300 shrink-0"
-                      style={{ backgroundColor: bg.swatch }}
-                      aria-hidden="true"
-                    />
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-slate-900 truncate">
-                        {bg.key}
-                      </div>
-                      <div className="text-[11px] text-slate-500 truncate">{bg.label}</div>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
+          <SharedSceneInsertPanel
+            activeAsset={activeAsset}
+            onInsertScene={(snippet) => onInsert(snippet, { mode: 'line' })}
+          />
         )}
 
-        {/* TAB 3: STRUCTURE & EFFECTS */}
+        {/* TAB 3: STRUCTURE & EFFECTS (Shared with Chat Mode) */}
         {activeTab === 'structure' && (
-          <div className="space-y-5">
-            {/* Title Tag */}
-            <div className="space-y-2">
-              <label htmlFor="title-tag-input" className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                <Type className="w-3.5 h-3.5 text-slate-500" />
-                タイトルの挿入
-              </label>
-              <div className="flex gap-2">
-                <input
-                  id="title-tag-input"
-                  type="text"
-                  value={titleInput}
-                  onChange={(e) => setTitleInput(e.target.value)}
-                  placeholder="エピソードタイトルを入力"
-                  className="flex-1 min-w-0 px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400"
-                />
-                <button
-                  type="button"
-                  onClick={handleInsertTitle}
-                  className="px-3 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  挿入
-                </button>
-              </div>
-            </div>
-
-            {/* Asset Block Switch */}
-            <div className="space-y-2 pt-4 border-t border-slate-200">
-              <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                <Layers className="w-3.5 h-3.5 text-slate-500" />
-                アセット切替タグ
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {assetIds.map((id) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => onInsert(`【${id}】`, { mode: 'line' })}
-                    className={`px-2.5 py-1.5 text-xs rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
-                      id === activeAsset.id
-                        ? 'border-teal-700 bg-teal-50 text-teal-900 font-semibold'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    【{id}】
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Items */}
-            {allItems.length > 0 && (
-              <div className="space-y-2 pt-4 border-t border-slate-200">
-                <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                  <Package className="w-3.5 h-3.5 text-slate-500" />
-                  アイテム表示
-                </div>
-                <div className="grid grid-cols-1 gap-2">
-                  {allItems.map((item) => (
-                    <button
-                      key={`${item.assetId}-${item.key}`}
-                      type="button"
-                      onClick={() => onInsert(`【アイテム】${item.key}`, { mode: 'line' })}
-                      className="flex items-center gap-3 p-2 rounded-lg border border-slate-200 bg-white hover:border-teal-700 transition-colors cursor-pointer text-left"
-                    >
-                      <div className="w-10 h-10 rounded-md overflow-hidden bg-slate-100 border border-slate-200 shrink-0">
-                        <SafeImage
-                          src={item.imageUrl}
-                          alt={item.name}
-                          fallbackLabel={item.name}
-                          className="w-full h-full object-cover"
-                        />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-semibold text-slate-900 truncate">
-                          {item.name}
-                        </div>
-                        <div className="text-[11px] text-slate-500 truncate">
-                          【アイテム】{item.key} · {item.assetId}
-                        </div>
-                      </div>
-                      <Plus className="w-4 h-4 text-slate-400 shrink-0" />
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Spotlight End & Story End Tags */}
-            <div className="space-y-2 pt-4 border-t border-slate-200">
-              <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-slate-500" />
-                演出解除・終了タグ
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => onInsert('【スポット終了】', { mode: 'line' })}
-                  className="px-3 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-200 hover:border-slate-400 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  【スポット終了】
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onInsert('【おわり】', { mode: 'line' })}
-                  className="px-3 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-200 hover:border-slate-400 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  【おわり】
-                </button>
-              </div>
-            </div>
-
-            {/* Continue Tag with Next URL */}
-            <div className="space-y-2 pt-4 border-t border-slate-200">
-              <label htmlFor="continue-url-input" className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                <LinkIcon className="w-3.5 h-3.5 text-slate-500" />
-                次回へ続く（URL連携）
-              </label>
-              <div className="flex gap-2">
-                <input
-                  id="continue-url-input"
-                  type="url"
-                  value={continueUrl}
-                  onChange={(e) => setContinueUrl(e.target.value)}
-                  placeholder="次話の記事URL (https://...)"
-                  className="flex-1 min-w-0 px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400"
-                />
-                <button
-                  type="button"
-                  onClick={handleInsertContinue}
-                  className="px-3 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  【続く】挿入
-                </button>
-              </div>
-            </div>
-          </div>
+          <SharedStructureEffectsPanel
+            scenarios={scenarios}
+            activeAsset={activeAsset}
+            defaultTitle={defaultTitle}
+            highlightedCharacterKeys={selectedCast}
+            allowAssetSwitch
+            onInsertSnippet={(snippet) => onInsert(snippet, { mode: 'line' })}
+          />
         )}
       </div>
     </aside>

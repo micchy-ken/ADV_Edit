@@ -17,6 +17,11 @@ import {
 import SafeImage from './SafeImage';
 import PasteAssignModal from './PasteAssignModal';
 import {
+  SharedSceneInsertPanel,
+  SharedStructureEffectsPanel,
+  SOLID_COLOR_SCENES,
+} from './SharedInsertPanels';
+import {
   ArrowDown,
   ArrowLeftRight,
   ArrowUp,
@@ -201,10 +206,7 @@ export default function ChatScriptComposer({
   // Bottom sheet state for Scenes / Cast / Effects
   const [isSheetOpen, setIsSheetOpen] = useState(false);
   const [sheetTab, setSheetTab] = useState<SheetTab>('scenes');
-  const [sceneTelop, setSceneTelop] = useState('');
   const [selectedCast, setSelectedCast] = useState<string[]>([]);
-  const [titleDraft, setTitleDraft] = useState('');
-  const [continueUrl, setContinueUrl] = useState('');
 
   // Bulk Paste & Line-by-Line Assignment Modal state
   const [isPasteModalOpen, setIsPasteModalOpen] = useState(false);
@@ -575,11 +577,14 @@ export default function ChatScriptComposer({
       setEditingSpeaker('');
       setEditingText(block.text || '');
     } else if (block.kind === 'scene') {
-      const registeredSceneKeys = assetScenes.map(([k]) => k);
+      const validSceneKeys = [
+        ...assetScenes.map(([k]) => k),
+        ...SOLID_COLOR_SCENES.map((bg) => bg.key),
+      ];
       const matchedScene =
-        block.sceneName && registeredSceneKeys.includes(block.sceneName)
+        block.sceneName && validSceneKeys.includes(block.sceneName)
           ? block.sceneName
-          : registeredSceneKeys[0] || '';
+          : validSceneKeys[0] || '';
       setEditingSceneKey(matchedScene);
       setEditingSceneTelop(block.sceneTitle || '');
     } else if (block.kind === 'cast') {
@@ -589,14 +594,11 @@ export default function ChatScriptComposer({
         .slice(0, MAX_CAST_COUNT);
       setEditingCastKeys(initialCast);
     } else if (block.kind === 'spotlight') {
-      const castAtBlock = getRegisteredCastAt(blocks, assetCharacters, blockIdx);
-      const castKeys = (castAtBlock.length > 0 ? castAtBlock : activeCastCharacters).map(
-        (c) => c.key
-      );
+      const allKeys = assetCharacters.map((c) => c.key);
       setEditingSpeaker(
-        block.speaker && castKeys.includes(block.speaker)
+        block.speaker && allKeys.includes(block.speaker)
           ? block.speaker
-          : castKeys[0] || block.speaker || ''
+          : block.speaker || allKeys[0] || ''
       );
     } else {
       setEditingSpeaker('');
@@ -672,13 +674,6 @@ export default function ChatScriptComposer({
       if (prev.length >= MAX_CAST_COUNT) return prev;
       return [...prev, key];
     });
-  };
-
-  const handleSheetInsertScene = (sceneKey: string) => {
-    const telop = sceneTelop.trim();
-    appendSnippet(telop ? `【シーン】${sceneKey}「${telop}」` : `【シーン】${sceneKey}`);
-    setSceneTelop('');
-    setIsSheetOpen(false);
   };
 
   const handleSheetInsertCast = () => {
@@ -927,6 +922,35 @@ export default function ChatScriptComposer({
                                 );
                               })}
                             </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              {SOLID_COLOR_SCENES.map((bg) => {
+                                const isChosen = editingSceneKey === bg.key;
+                                return (
+                                  <button
+                                    key={bg.key}
+                                    type="button"
+                                    onClick={() => setEditingSceneKey(bg.key)}
+                                    className={`flex items-center gap-2 p-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                                      isChosen
+                                        ? 'border-teal-700 ring-1 ring-teal-700 bg-teal-50/40'
+                                        : 'border-slate-200 bg-white hover:border-slate-300'
+                                    }`}
+                                  >
+                                    <span
+                                      className="w-6 h-6 rounded border border-slate-300 shrink-0"
+                                      style={{ backgroundColor: bg.swatch }}
+                                      aria-hidden="true"
+                                    />
+                                    <span className="text-xs font-semibold text-slate-900 truncate flex-1">
+                                      {bg.key}（{bg.key === '黒' ? '暗転' : '白'}）
+                                    </span>
+                                    {isChosen && (
+                                      <Check className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
                             <input
                               type="text"
                               value={editingSceneTelop}
@@ -983,9 +1007,9 @@ export default function ChatScriptComposer({
                             </div>
                           </div>
                         ) : block.kind === 'spotlight' ? (
-                          <div className="space-y-1.5">
+                          <div className="space-y-2">
                             <label className="block text-xs font-semibold text-slate-700">
-                              スポット対象の登場人物
+                              スポットで登場させる人物を選択
                             </label>
                             {(() => {
                               const castAtBlock = getRegisteredCastAt(
@@ -993,24 +1017,46 @@ export default function ChatScriptComposer({
                                 assetCharacters,
                                 idx
                               );
-                              const options =
-                                castAtBlock.length > 0 ? castAtBlock : activeCastCharacters;
+                              const castKeySet = new Set(castAtBlock.map((c) => c.key));
+                              const sortedChars = [...assetCharacters].sort((a, b) => {
+                                const aOn = castKeySet.has(a.key) ? 1 : 0;
+                                const bOn = castKeySet.has(b.key) ? 1 : 0;
+                                return bOn - aOn;
+                              });
                               return (
-                                <select
-                                  value={editingSpeaker}
-                                  onChange={(e) => setEditingSpeaker(e.target.value)}
-                                  className="w-full px-2.5 py-2 text-xs font-semibold border border-slate-300 rounded-lg bg-white text-slate-900"
-                                >
-                                  {!options.some((c) => c.key === editingSpeaker) &&
-                                    editingSpeaker && (
-                                      <option value={editingSpeaker}>{editingSpeaker}</option>
-                                    )}
-                                  {options.map((c) => (
-                                    <option key={c.key} value={c.key}>
-                                      {c.displayName || c.key}
-                                    </option>
-                                  ))}
-                                </select>
+                                <div className="grid grid-cols-2 gap-2">
+                                  {sortedChars.map((c) => {
+                                    const isChosen = editingSpeaker === c.key;
+                                    return (
+                                      <button
+                                        key={c.key}
+                                        type="button"
+                                        onClick={() => setEditingSpeaker(c.key)}
+                                        className={`flex items-center gap-2 p-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                                          isChosen
+                                            ? 'bg-teal-50 border-teal-700'
+                                            : 'bg-white border-slate-200 hover:bg-slate-50'
+                                        }`}
+                                      >
+                                        <div className="w-7 h-7 rounded-full overflow-hidden bg-slate-100 shrink-0">
+                                          <SafeImage
+                                            src={c.avatarUrl}
+                                            alt={c.displayName}
+                                            fallbackLabel={c.displayName}
+                                            fallbackColor={c.color}
+                                            className="w-full h-full object-cover object-top"
+                                          />
+                                        </div>
+                                        <span className="text-xs font-semibold text-slate-900 truncate flex-1">
+                                          {c.displayName || c.key}
+                                        </span>
+                                        {isChosen && (
+                                          <Check className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                                        )}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
                               );
                             })()}
                           </div>
@@ -1838,7 +1884,7 @@ export default function ChatScriptComposer({
                       : 'text-slate-600'
                   }`}
                 >
-                  シーン背景
+                  シーン・背景
                 </button>
                 <button
                   type="button"
@@ -1860,65 +1906,21 @@ export default function ChatScriptComposer({
                       : 'text-slate-600'
                   }`}
                 >
-                  演出・構造
+                  構造・演出
                 </button>
               </div>
             </div>
 
             {/* Sheet Body */}
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              {sheetTab === 'scenes' && (
-                <>
-                  <div className="flex items-center justify-between text-xs text-slate-500">
-                    <span>登録シーンから選択（{activeAsset?.id}）</span>
-                    <span className="tabular-nums">{assetScenes.length} 件</span>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="sheet-scene-telop"
-                      className="block text-xs font-semibold text-slate-700 mb-1"
-                    >
-                      中央テロップ（任意）
-                    </label>
-                    <input
-                      id="sheet-scene-telop"
-                      type="text"
-                      value={sceneTelop}
-                      onChange={(e) => setSceneTelop(e.target.value)}
-                      placeholder="例: 第2幕 夕方"
-                      className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:border-teal-700"
-                    />
-                  </div>
-
-                  {assetScenes.length === 0 ? (
-                    <p className="py-8 text-center text-xs text-slate-500">
-                      このアセットに登録されたシーンはありません。
-                    </p>
-                  ) : (
-                    <div className="grid grid-cols-2 gap-2.5">
-                      {assetScenes.map(([key, url]) => (
-                        <button
-                          key={key}
-                          type="button"
-                          onClick={() => handleSheetInsertScene(key)}
-                          className="text-left rounded-xl border border-slate-200 overflow-hidden bg-white hover:border-teal-700 transition-colors cursor-pointer"
-                        >
-                          <div className="aspect-video bg-slate-900">
-                            <SafeImage
-                              src={url}
-                              alt={key}
-                              className="w-full h-full object-cover"
-                            />
-                          </div>
-                          <div className="px-2.5 py-2 text-xs font-semibold text-slate-900 truncate">
-                            {key}
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </>
+              {sheetTab === 'scenes' && activeAsset && (
+                <SharedSceneInsertPanel
+                  activeAsset={activeAsset}
+                  onInsertScene={(snippet) => {
+                    appendSnippet(snippet);
+                    setIsSheetOpen(false);
+                  }}
+                />
               )}
 
               {sheetTab === 'cast' && (
@@ -1978,144 +1980,18 @@ export default function ChatScriptComposer({
                 </div>
               )}
 
-              {sheetTab === 'effects' && (
-                <div className="space-y-4">
-                  {/* Fixed Asset Display */}
-                  <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-                    <span className="text-slate-600 flex items-center gap-1.5">
-                      <Layers className="w-3.5 h-3.5 text-slate-400" />
-                      <span>使用中のアセット</span>
-                    </span>
-                    <span className="font-semibold text-slate-900 truncate max-w-[60%]">
-                      {activeAsset?.id}（固定）
-                    </span>
-                  </div>
-
-                  {/* Spotlight */}
-                  <div className="space-y-2">
-                    <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-slate-500" />
-                      <span>スポット演出</span>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {selectedSpeaker !== NARRATION_KEY && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            appendSnippet(`【スポット】${selectedSpeaker}`);
-                            setIsSheetOpen(false);
-                          }}
-                          className="px-3 py-2 text-xs font-semibold text-teal-900 bg-teal-50 border border-teal-300 rounded-xl cursor-pointer"
-                        >
-                          【スポット】{selectedSpeaker}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          appendSnippet('【スポット終了】');
-                          setIsSheetOpen(false);
-                        }}
-                        className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-xl cursor-pointer"
-                      >
-                        【スポット終了】
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Items (scoped to fixed asset) */}
-                  {assetItems.length > 0 && (
-                    <div className="space-y-2 pt-3 border-t border-slate-100">
-                      <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                        <Package className="w-3.5 h-3.5 text-slate-500" />
-                        <span>アイテム表示</span>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        {assetItems.map((it) => (
-                          <button
-                            key={it.key}
-                            type="button"
-                            onClick={() => {
-                              appendSnippet(`【アイテム】${it.key}`);
-                              setIsSheetOpen(false);
-                            }}
-                            className="flex items-center gap-2 p-2 rounded-xl border border-slate-200 bg-white hover:border-teal-700 text-left cursor-pointer"
-                          >
-                            <div className="w-8 h-8 rounded-md overflow-hidden bg-slate-100 shrink-0">
-                              <SafeImage
-                                src={it.imageUrl}
-                                alt={it.name}
-                                fallbackLabel={it.name}
-                                className="w-full h-full object-cover"
-                              />
-                            </div>
-                            <span className="text-xs font-semibold text-slate-900 truncate">
-                              {it.name}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Title & End/Continue */}
-                  <div className="space-y-2 pt-3 border-t border-slate-100">
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={titleDraft}
-                        onChange={(e) => setTitleDraft(e.target.value)}
-                        placeholder="エピソードタイトル"
-                        className="flex-1 min-w-0 px-3 py-2 text-xs border border-slate-200 rounded-xl bg-slate-50"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          appendSnippet(`【タイトル】\n${titleDraft.trim() || draft.title}`);
-                          setTitleDraft('');
-                          setIsSheetOpen(false);
-                        }}
-                        className="px-3 py-2 text-xs font-semibold text-white bg-slate-900 rounded-xl cursor-pointer whitespace-nowrap"
-                      >
-                        【タイトル】
-                      </button>
-                    </div>
-
-                    <div className="flex gap-2">
-                      <input
-                        type="url"
-                        value={continueUrl}
-                        onChange={(e) => setContinueUrl(e.target.value)}
-                        placeholder="次話URL (任意)"
-                        className="flex-1 min-w-0 px-3 py-2 text-xs border border-slate-200 rounded-xl bg-slate-50"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          appendSnippet(
-                            continueUrl.trim() ? `【続く】\n${continueUrl.trim()}` : '【続く】\nhttps://'
-                          );
-                          setContinueUrl('');
-                          setIsSheetOpen(false);
-                        }}
-                        className="px-3 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-xl cursor-pointer whitespace-nowrap"
-                      >
-                        【続く】
-                      </button>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        appendSnippet('【おわり】');
-                        setIsSheetOpen(false);
-                      }}
-                      className="w-full py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer"
-                    >
-                      【おわり】を挿入
-                    </button>
-                  </div>
-                </div>
+              {sheetTab === 'effects' && activeAsset && (
+                <SharedStructureEffectsPanel
+                  scenarios={scenarios}
+                  activeAsset={activeAsset}
+                  defaultTitle={draft.title}
+                  highlightedCharacterKeys={activeCastCharacters.map((c) => c.key)}
+                  allowAssetSwitch={false}
+                  onInsertSnippet={(snippet) => {
+                    appendSnippet(snippet);
+                    setIsSheetOpen(false);
+                  }}
+                />
               )}
             </div>
           </div>

@@ -265,6 +265,7 @@ export default function ScriptEditorWorkspace({
         <InsertionPalette
           scenarios={scenarios}
           activeAssetId={draft.assetId}
+          defaultTitle={draft.title}
           onChangeActiveAsset={(nextAssetId) => onUpdateDraft({ assetId: nextAssetId })}
           onInsert={handleInsert}
         />

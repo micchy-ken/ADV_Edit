@@ -6,6 +6,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CharacterConfig, ItemConfig } from '../types';
 import SafeImage from './SafeImage';
+import { SOLID_COLOR_SCENES } from './SharedInsertPanels';
 import {
   ArrowLeftRight,
   Ban,
@@ -872,30 +873,48 @@ export default function PasteAssignModal({
                         </button>
                       </div>
 
-                      {assetScenes.length > 0 && (
-                        <div className="space-y-1">
-                          <div className="text-[11px] font-semibold text-amber-900">
-                            登録シーン切替（この行をテロップに使用）
-                          </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {assetScenes.map(([sceneKey]) => (
-                              <button
-                                key={sceneKey}
-                                type="button"
-                                onClick={() =>
-                                  assignAtIndexAndAdvance(activeIndex, {
-                                    kind: 'scene',
-                                    sceneKey,
-                                  })
-                                }
-                                className="px-2.5 py-1.5 text-xs font-medium bg-white border border-amber-200 text-slate-800 hover:border-teal-600 rounded-lg cursor-pointer"
-                              >
-                                【シーン】{sceneKey}
-                              </button>
-                            ))}
-                          </div>
+                      <div className="space-y-1">
+                        <div className="text-[11px] font-semibold text-amber-900">
+                          シーン切替（この行をテロップに使用）
                         </div>
-                      )}
+                        <div className="flex flex-wrap gap-1.5">
+                          {assetScenes.map(([sceneKey]) => (
+                            <button
+                              key={sceneKey}
+                              type="button"
+                              onClick={() =>
+                                assignAtIndexAndAdvance(activeIndex, {
+                                  kind: 'scene',
+                                  sceneKey,
+                                })
+                              }
+                              className="px-2.5 py-1.5 text-xs font-medium bg-white border border-amber-200 text-slate-800 hover:border-teal-600 rounded-lg cursor-pointer"
+                            >
+                              【シーン】{sceneKey}
+                            </button>
+                          ))}
+                          {SOLID_COLOR_SCENES.map((bg) => (
+                            <button
+                              key={bg.key}
+                              type="button"
+                              onClick={() =>
+                                assignAtIndexAndAdvance(activeIndex, {
+                                  kind: 'scene',
+                                  sceneKey: bg.key,
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-white border border-amber-200 text-slate-800 hover:border-teal-600 rounded-lg cursor-pointer"
+                            >
+                              <span
+                                className="w-3 h-3 rounded-xs border border-slate-300 shrink-0"
+                                style={{ backgroundColor: bg.swatch }}
+                                aria-hidden="true"
+                              />
+                              <span>【シーン】{bg.key}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
 
                       {activeCastCharacters.length > 0 && (
                         <div className="space-y-1">
