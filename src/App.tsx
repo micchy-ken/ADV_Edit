@@ -23,7 +23,16 @@ import AssetPicker from './components/AssetPicker';
 import ScenarioListView from './components/ScenarioListView';
 import ScriptEditorWorkspace from './components/ScriptEditorWorkspace';
 import ProductionPreviewModal from './components/ProductionPreviewModal';
-import { Play } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  FileText,
+  KeyRound,
+  Layers,
+  PenLine,
+  Play,
+  RefreshCw,
+} from 'lucide-react';
 
 type AppView = 'picker' | 'list' | 'editor';
 
@@ -70,6 +79,7 @@ export default function App() {
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
   const [view, setView] = useState<AppView>('list');
   const [previewDraftId, setPreviewDraftId] = useState<string | null>(null);
+  const [isNavMenuOpen, setIsNavMenuOpen] = useState<boolean>(false);
 
   // Auto-save state
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
@@ -435,6 +445,24 @@ export default function App() {
     setShowKeyModal(true);
   };
 
+  useEffect(() => {
+    if (!isNavMenuOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsNavMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isNavMenuOpen]);
+
+  const currentViewLabel =
+    view === 'picker'
+      ? 'アセット選択'
+      : view === 'editor' && activeDraft
+        ? 'エディター'
+        : 'シナリオ一覧';
+
   // Initial fullscreen Access Key entry when no key is stored in localStorage yet
   if (!hasAccessKey) {
     return (
@@ -450,19 +478,157 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
-      {/* Top Bar Contract: Single row, 3 zones separated by gap-8 */}
-      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 sm:px-6 h-14 flex items-center justify-between gap-8 shrink-0">
-        {/* Zone 1: Single-line brand wordmark */}
-        <button
-          type="button"
-          onClick={handleSwitchToList}
-          className="text-base font-bold tracking-tight text-slate-900 hover:text-teal-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          ADV シナリオエディター
-        </button>
+      {/* Top Bar: Single row, dropdown menu on mobile/tablet (< lg), 3-zone bar on desktop (lg+) */}
+      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-3 sm:px-6 h-14 flex items-center justify-between gap-2 lg:gap-8 shrink-0">
+        {/* Zone 1: Brand wordmark (sm+) & Mobile/Tablet Dropdown Trigger (< lg) */}
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={handleSwitchToList}
+            className="hidden sm:inline-block text-base font-bold tracking-tight text-slate-900 hover:text-teal-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            ADV シナリオエディター
+          </button>
 
-        {/* Zone 2: Clean single-line text navigation links */}
-        <nav className="flex items-center gap-6 text-sm font-medium text-slate-600 overflow-x-auto">
+          {/* Mobile & Tablet Navigation Dropdown (< lg) */}
+          <div className="relative lg:hidden">
+            <button
+              type="button"
+              onClick={() => setIsNavMenuOpen((prev) => !prev)}
+              aria-expanded={isNavMenuOpen}
+              aria-haspopup="menu"
+              className="inline-flex items-center gap-2 min-h-[40px] px-3 py-1.5 text-sm font-bold text-slate-900 bg-slate-100 hover:bg-slate-200/80 border border-slate-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <span>{currentViewLabel}</span>
+              <ChevronDown
+                className={`w-4 h-4 text-slate-600 transition-transform duration-150 ${
+                  isNavMenuOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {isNavMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-30"
+                  onClick={() => setIsNavMenuOpen(false)}
+                  aria-hidden="true"
+                />
+                <div
+                  role="menu"
+                  aria-label="メインメニュー"
+                  className="absolute left-0 mt-2 w-60 bg-white border border-slate-200 rounded-xl shadow-xl py-1.5 z-40"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsNavMenuOpen(false);
+                      handleSwitchToList();
+                    }}
+                    className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                      view === 'list' || (view === 'editor' && !activeDraft)
+                        ? 'bg-teal-50 text-teal-900 font-semibold'
+                        : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <FileText className="w-4 h-4 shrink-0" />
+                      <span>シナリオ一覧</span>
+                    </span>
+                    {(view === 'list' || (view === 'editor' && !activeDraft)) && (
+                      <Check className="w-4 h-4 text-teal-700 shrink-0" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsNavMenuOpen(false);
+                      handleSwitchToPicker();
+                    }}
+                    className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                      view === 'picker'
+                        ? 'bg-teal-50 text-teal-900 font-semibold'
+                        : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <Layers className="w-4 h-4 shrink-0" />
+                      <span>アセット選択</span>
+                    </span>
+                    {view === 'picker' && (
+                      <Check className="w-4 h-4 text-teal-700 shrink-0" />
+                    )}
+                  </button>
+
+                  {activeDraft && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsNavMenuOpen(false);
+                        setView('editor');
+                      }}
+                      className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                        view === 'editor'
+                          ? 'bg-teal-50 text-teal-900 font-semibold'
+                          : 'text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2.5 min-w-0">
+                        <PenLine className="w-4 h-4 shrink-0" />
+                        <span className="truncate">エディター</span>
+                      </span>
+                      {view === 'editor' && (
+                        <Check className="w-4 h-4 text-teal-700 shrink-0" />
+                      )}
+                    </button>
+                  )}
+
+                  <div className="my-1.5 border-t border-slate-100" />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={syncState.status === 'syncing'}
+                    onClick={() => {
+                      setIsNavMenuOpen(false);
+                      handleSyncGitHub();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors cursor-pointer"
+                  >
+                    <RefreshCw
+                      className={`w-4 h-4 shrink-0 ${
+                        syncState.status === 'syncing' ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span>
+                      {syncState.status === 'syncing' ? 'アセット同期中...' : 'アセット同期'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsNavMenuOpen(false);
+                      handleOpenKeySettings();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+                  >
+                    <KeyRound className="w-4 h-4 shrink-0" />
+                    <span>キー変更</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Zone 2: Clean single-line text navigation links (Desktop lg+) */}
+        <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-600">
           <button
             type="button"
             onClick={handleSwitchToList}
@@ -525,10 +691,11 @@ export default function App() {
             type="button"
             onClick={handleOpenPreview}
             disabled={!activeDraft}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 disabled:text-slate-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 disabled:text-slate-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Play className="w-3.5 h-3.5 fill-current" />
-            <span>本番プレビュー</span>
+            <span className="sm:hidden">プレビュー</span>
+            <span className="hidden sm:inline">本番プレビュー</span>
           </button>
         </div>
       </header>
