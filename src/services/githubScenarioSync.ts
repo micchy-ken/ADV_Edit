@@ -6,12 +6,12 @@
 import { CharacterConfig, ItemConfig, ScenarioConfig } from '../types';
 import { DEFAULT_SCENARIOS } from '../data/scenarios';
 
-export const GITHUB_OWNER = 'micchy-ken';
+export const GITHUB_OWNER = 'towaz-pfs';
 export const GITHUB_REPO = 'Adv_Player';
-export const PRODUCTION_PLAYER_URL = 'https://micchy-ken.github.io/Adv_Player/';
-export const PRODUCTION_PLAYER_ORIGIN = 'https://micchy-ken.github.io';
+export const PRODUCTION_PLAYER_URL = 'https://towaz-pfs.github.io/Adv_Player/';
+export const PRODUCTION_PLAYER_ORIGIN = 'https://towaz-pfs.github.io';
 
-const CACHE_KEY = 'adv-editor-github-scenarios-cache-v1';
+const CACHE_KEY = 'adv-editor-github-scenarios-cache-towaz-pfs-v1';
 
 interface CachedScenariosPayload {
   scenarios: Record<string, ScenarioConfig>;

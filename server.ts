@@ -6,12 +6,12 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  // 0. API: Fetch latest scenarios.ts from micchy-ken/Adv_Player public GitHub repo (fallback for restricted browsers)
+  // 0. API: Fetch latest scenarios.ts from towaz-pfs/Adv_Player public GitHub repo (fallback for restricted browsers)
   app.get("/api/github-scenarios", async (_req, res) => {
     const branches = ["main", "master"];
     const cacheBuster = Date.now();
     for (const branch of branches) {
-      const rawUrl = `https://raw.githubusercontent.com/micchy-ken/Adv_Player/${branch}/src/data/scenarios.ts?t=${cacheBuster}`;
+      const rawUrl = `https://raw.githubusercontent.com/towaz-pfs/Adv_Player/${branch}/src/data/scenarios.ts?t=${cacheBuster}`;
       try {
         const response = await fetch(rawUrl, {
           headers: { "Cache-Control": "no-cache" },

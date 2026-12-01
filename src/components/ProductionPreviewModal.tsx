@@ -91,7 +91,7 @@ export default function ProductionPreviewModal({
         <div className="min-w-0 flex items-center gap-3">
           <span className="text-sm font-semibold truncate">{title || 'プレビュー'}</span>
           <span className="hidden sm:inline text-xs text-slate-400 whitespace-nowrap">
-            本番環境連携 · micchy-ken.github.io/Adv_Player
+            本番環境連携 · towaz-pfs.github.io/Adv_Player
           </span>
         </div>
 
