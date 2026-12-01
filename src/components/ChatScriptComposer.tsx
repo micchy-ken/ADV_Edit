@@ -141,6 +141,8 @@ export default function ChatScriptComposer({
   const [messageText, setMessageText] = useState('');
   const [customInsertSlot, setCustomInsertSlot] = useState<number | null>(null);
   const [isDraggingBar, setIsDraggingBar] = useState(false);
+  const [dragTargetSlot, setDragTargetSlot] = useState<number | null>(null);
+  const [dragPointerY, setDragPointerY] = useState<number>(0);
 
   const defaultBottomSlot = useMemo(() => {
     let slot = blocks.length;
@@ -213,6 +215,19 @@ export default function ChatScriptComposer({
   const insertBarRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
+  // Refs for rock-solid window-level insertion bar dragging & rAF edge auto-scroll
+  const dragActiveRef = useRef(false);
+  const dragPointerIdRef = useRef<number | null>(null);
+  const dragPointerYRef = useRef<number>(0);
+  const dragTargetSlotRef = useRef<number>(effectiveInsertSlot);
+  const dragAutoScrollRafRef = useRef<number | null>(null);
+  const minInsertSlotRef = useRef(minInsertSlot);
+  minInsertSlotRef.current = minInsertSlot;
+  const blocksLengthRef = useRef(blocks.length);
+  blocksLengthRef.current = blocks.length;
+  const defaultBottomSlotRef = useRef(defaultBottomSlot);
+  defaultBottomSlotRef.current = defaultBottomSlot;
+
   // Sync speaker & alternating pair strictly to characters registered in 【登場人物】
   useEffect(() => {
     const keys = activeCastCharacters.map((c) => c.key);
@@ -279,50 +294,143 @@ export default function ChatScriptComposer({
     moveInsertBarTo(effectiveInsertSlot + delta, true);
   };
 
-  const handleBarPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
-    e.preventDefault();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setIsDraggingBar(true);
-  };
-
-  const handleBarPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (!isDraggingBar) return;
-
-    // Gentle edge auto-scroll inside timeline container while dragging
-    const container = timelineContainerRef.current;
-    if (container) {
-      const cRect = container.getBoundingClientRect();
-      if (e.clientY < cRect.top + 48) {
-        container.scrollTop -= 14;
-      } else if (e.clientY > cRect.bottom - 48) {
-        container.scrollTop += 14;
-      }
-    }
-
-    // Snap slot based on pointer Y relative to block vertical midpoints
-    let targetSlot = blocks.length;
-    for (let i = 0; i < blocks.length; i++) {
+  const computeSlotFromClientY = (clientY: number): number => {
+    const len = blocksLengthRef.current;
+    let targetSlot = len;
+    for (let i = 0; i < len; i++) {
       const el = blockRefs.current[i];
       if (!el) continue;
       const rect = el.getBoundingClientRect();
       const midY = rect.top + rect.height / 2;
-      if (e.clientY < midY) {
+      if (clientY < midY) {
         targetSlot = i;
         break;
       }
     }
-
-    const clamped = Math.max(minInsertSlot, Math.min(targetSlot, blocks.length));
-    setCustomInsertSlot(clamped === defaultBottomSlot ? null : clamped);
+    return Math.max(minInsertSlotRef.current, Math.min(targetSlot, len));
   };
 
-  const handleBarPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+  const handleBarPointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    dragActiveRef.current = true;
+    dragPointerIdRef.current = e.pointerId;
+    dragPointerYRef.current = e.clientY;
+    dragTargetSlotRef.current = effectiveInsertSlot;
+
+    setDragPointerY(e.clientY);
+    setDragTargetSlot(effectiveInsertSlot);
+    setIsDraggingBar(true);
+  };
+
+  // Window-level pointer tracking & continuous rAF edge auto-scroll during insertion bar drag
+  useEffect(() => {
     if (!isDraggingBar) return;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-    setIsDraggingBar(false);
-  };
+
+    const prevUserSelect = document.body.style.userSelect;
+    const prevCursor = document.body.style.cursor;
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'grabbing';
+
+    const updateTargetFromY = (clientY: number) => {
+      const nextSlot = computeSlotFromClientY(clientY);
+      if (nextSlot !== dragTargetSlotRef.current) {
+        dragTargetSlotRef.current = nextSlot;
+        setDragTargetSlot(nextSlot);
+      }
+    };
+
+    const runAutoScrollFrame = () => {
+      if (!dragActiveRef.current) {
+        dragAutoScrollRafRef.current = null;
+        return;
+      }
+
+      const container = timelineContainerRef.current;
+      if (container) {
+        const cRect = container.getBoundingClientRect();
+        const y = dragPointerYRef.current;
+        const edgeZone = 84;
+        let scrollDelta = 0;
+
+        if (y < cRect.top + edgeZone) {
+          const intensity = Math.min(1.8, (cRect.top + edgeZone - y) / edgeZone);
+          scrollDelta = -Math.max(3, Math.round(intensity * intensity * 14));
+        } else if (y > cRect.bottom - edgeZone) {
+          const intensity = Math.min(1.8, (y - (cRect.bottom - edgeZone)) / edgeZone);
+          scrollDelta = Math.max(3, Math.round(intensity * intensity * 14));
+        }
+
+        if (scrollDelta !== 0) {
+          const beforeTop = container.scrollTop;
+          container.scrollTop += scrollDelta;
+          if (container.scrollTop !== beforeTop) {
+            updateTargetFromY(y);
+          }
+        }
+      }
+
+      dragAutoScrollRafRef.current = window.requestAnimationFrame(runAutoScrollFrame);
+    };
+
+    dragAutoScrollRafRef.current = window.requestAnimationFrame(runAutoScrollFrame);
+
+    const handleWindowPointerMove = (ev: PointerEvent) => {
+      if (!dragActiveRef.current) return;
+      if (dragPointerIdRef.current !== null && ev.pointerId !== dragPointerIdRef.current) {
+        return;
+      }
+      dragPointerYRef.current = ev.clientY;
+      setDragPointerY(ev.clientY);
+      updateTargetFromY(ev.clientY);
+    };
+
+    const finishDrag = (ev: PointerEvent) => {
+      if (!dragActiveRef.current) return;
+      if (dragPointerIdRef.current !== null && ev.pointerId !== dragPointerIdRef.current) {
+        return;
+      }
+      dragActiveRef.current = false;
+      dragPointerIdRef.current = null;
+      if (dragAutoScrollRafRef.current !== null) {
+        window.cancelAnimationFrame(dragAutoScrollRafRef.current);
+        dragAutoScrollRafRef.current = null;
+      }
+
+      const finalSlot = dragTargetSlotRef.current;
+      setCustomInsertSlot(finalSlot === defaultBottomSlotRef.current ? null : finalSlot);
+      setIsDraggingBar(false);
+      setDragTargetSlot(null);
+      scrollToInsertBar();
+    };
+
+    const preventTouchScroll = (ev: TouchEvent) => {
+      if (dragActiveRef.current) {
+        ev.preventDefault();
+      }
+    };
+
+    window.addEventListener('pointermove', handleWindowPointerMove);
+    window.addEventListener('pointerup', finishDrag);
+    window.addEventListener('pointercancel', finishDrag);
+    window.addEventListener('touchmove', preventTouchScroll, { passive: false });
+
+    return () => {
+      dragActiveRef.current = false;
+      if (dragAutoScrollRafRef.current !== null) {
+        window.cancelAnimationFrame(dragAutoScrollRafRef.current);
+        dragAutoScrollRafRef.current = null;
+      }
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = prevCursor;
+      window.removeEventListener('pointermove', handleWindowPointerMove);
+      window.removeEventListener('pointerup', finishDrag);
+      window.removeEventListener('pointercancel', finishDrag);
+      window.removeEventListener('touchmove', preventTouchScroll);
+    };
+  }, [isDraggingBar]);
 
   const appendSnippet = (snippet: string) => {
     const nextContent = insertSnippetAtSlot(
@@ -616,43 +724,69 @@ export default function ChatScriptComposer({
     }
   })();
 
+  const renderDropIndicator = (position: 'top' | 'bottom') => (
+    <div
+      aria-hidden="true"
+      className={`absolute inset-x-0 z-20 pointer-events-none flex items-center max-w-2xl mx-auto ${
+        position === 'top' ? '-top-2' : '-bottom-2'
+      }`}
+    >
+      <span className="w-2.5 h-2.5 rounded-full bg-teal-600 ring-4 ring-teal-500/25 shrink-0" />
+      <div className="flex-1 h-[3px] bg-teal-600 shadow-[0_0_8px_rgba(13,148,136,0.45)]" />
+      <span className="w-2.5 h-2.5 rounded-full bg-teal-600 ring-4 ring-teal-500/25 shrink-0" />
+    </div>
+  );
+
   const renderInsertBar = () => (
     <div
       ref={insertBarRef}
-      className="py-1.5 flex items-center gap-2 max-w-2xl mx-auto select-none"
+      className={`py-1.5 flex items-center gap-2 max-w-2xl mx-auto select-none transition-opacity ${
+        isDraggingBar ? 'opacity-40' : 'opacity-100'
+      }`}
     >
-      <div className="flex-1 h-0.5 bg-teal-600/60 rounded-full" />
       <div
-        className={`inline-flex items-center gap-1 pl-1.5 pr-1.5 py-1 rounded-xl border-2 transition-colors shadow-xs ${
+        className={`flex-1 h-0.5 rounded-full ${
+          isDraggingBar ? 'bg-teal-400/50' : 'bg-teal-600/60'
+        }`}
+      />
+      <div
+        className={`inline-flex items-center gap-1 pl-1 pr-1.5 py-0.5 rounded-xl border-2 transition-colors shadow-xs ${
           isDraggingBar
-            ? 'bg-teal-700 border-teal-800 text-white shadow-md'
+            ? 'bg-teal-50/50 border-dashed border-teal-400 text-teal-700'
             : isAtDefaultBottom
               ? 'bg-white border-teal-600 text-teal-900'
               : 'bg-teal-50 border-teal-700 text-teal-950'
         }`}
       >
-        <button
-          type="button"
-          onPointerDown={handleBarPointerDown}
-          onPointerMove={handleBarPointerMove}
-          onPointerUp={handleBarPointerUp}
-          onPointerCancel={handleBarPointerUp}
+        <div
+          role="slider"
+          tabIndex={0}
           aria-label="ドラッグして挿入位置を移動"
-          title="ドラッグして挿入位置を移動"
-          className={`p-1 rounded-md touch-none cursor-grab active:cursor-grabbing ${
-            isDraggingBar ? 'text-white' : 'text-teal-700 hover:bg-teal-100/80'
-          }`}
+          aria-valuemin={minInsertSlot}
+          aria-valuemax={blocks.length}
+          aria-valuenow={effectiveInsertSlot}
+          onPointerDown={handleBarPointerDown}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              moveInsertBarBy(-1);
+            } else if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              moveInsertBarBy(1);
+            }
+          }}
+          title="ドラッグして一気に移動できます"
+          className="inline-flex items-center gap-1 px-1.5 py-1 rounded-lg touch-none select-none cursor-grab active:cursor-grabbing hover:bg-teal-100/70 transition-colors"
         >
-          <GripVertical className="w-4 h-4" />
-        </button>
-
-        <span className="text-xs font-bold whitespace-nowrap px-0.5">
-          {isAtDefaultBottom
-            ? hasTrailingEnd
-              ? 'ここに挿入（おわりの手前）'
-              : 'ここに挿入（末尾）'
-            : 'ここに挿入（途中）'}
-        </span>
+          <GripVertical className="w-4 h-4 text-teal-700 shrink-0" />
+          <span className="text-xs font-bold whitespace-nowrap">
+            {isAtDefaultBottom
+              ? hasTrailingEnd
+                ? 'ここに挿入（おわりの手前）'
+                : 'ここに挿入（末尾）'
+              : 'ここに挿入（途中）'}
+          </span>
+        </div>
 
         <div className="flex items-center gap-0.5 pl-1 border-l border-teal-200/80">
           <button
@@ -661,11 +795,7 @@ export default function ChatScriptComposer({
             onClick={() => moveInsertBarBy(-1)}
             aria-label="挿入位置を1つ上へ"
             title="1つ上へ移動"
-            className={`p-1.5 rounded-lg disabled:opacity-30 cursor-pointer ${
-              isDraggingBar
-                ? 'text-white hover:bg-teal-600'
-                : 'text-teal-800 hover:bg-teal-100'
-            }`}
+            className="p-1.5 rounded-lg disabled:opacity-30 cursor-pointer text-teal-800 hover:bg-teal-100"
           >
             <ArrowUp className="w-3.5 h-3.5" />
           </button>
@@ -675,11 +805,7 @@ export default function ChatScriptComposer({
             onClick={() => moveInsertBarBy(1)}
             aria-label="挿入位置を1つ下へ"
             title="1つ下へ移動"
-            className={`p-1.5 rounded-lg disabled:opacity-30 cursor-pointer ${
-              isDraggingBar
-                ? 'text-white hover:bg-teal-600'
-                : 'text-teal-800 hover:bg-teal-100'
-            }`}
+            className="p-1.5 rounded-lg disabled:opacity-30 cursor-pointer text-teal-800 hover:bg-teal-100"
           >
             <ArrowDown className="w-3.5 h-3.5" />
           </button>
@@ -691,18 +817,18 @@ export default function ChatScriptComposer({
                 scrollToInsertBar();
               }}
               title={hasTrailingEnd ? 'おわりの手前へ戻す' : '末尾へ戻す'}
-              className={`ml-0.5 px-2 py-1 text-[11px] font-semibold rounded-lg cursor-pointer whitespace-nowrap ${
-                isDraggingBar
-                  ? 'bg-teal-600 text-white'
-                  : 'bg-teal-700 text-white hover:bg-teal-800'
-              }`}
+              className="ml-0.5 px-2 py-1 text-[11px] font-semibold rounded-lg cursor-pointer whitespace-nowrap bg-teal-700 text-white hover:bg-teal-800"
             >
               {hasTrailingEnd ? 'おわり手前へ' : '末尾へ'}
             </button>
           )}
         </div>
       </div>
-      <div className="flex-1 h-0.5 bg-teal-600/60 rounded-full" />
+      <div
+        className={`flex-1 h-0.5 rounded-full ${
+          isDraggingBar ? 'bg-teal-400/50' : 'bg-teal-600/60'
+        }`}
+      />
     </div>
   );
 
@@ -729,6 +855,9 @@ export default function ChatScriptComposer({
               const isSelected = selectedBlockId === block.id;
               const isEditing = editingBlockId === block.id;
               const showBarBefore = effectiveInsertSlot === idx;
+              const showDropBefore = isDraggingBar && dragTargetSlot === idx;
+              const showDropAfterLast =
+                isDraggingBar && idx === blocks.length - 1 && dragTargetSlot === blocks.length;
 
               // --- Structural Divider Blocks (Title, Asset, Scene, Cast, Spotlight, Item, End, Continue) ---
               if (block.kind !== 'dialogue' && block.kind !== 'narration') {
@@ -744,8 +873,9 @@ export default function ChatScriptComposer({
                       ref={(el) => {
                         blockRefs.current[idx] = el;
                       }}
-                      className="space-y-1.5"
+                      className="relative space-y-1.5"
                     >
+                      {showDropBefore && renderDropIndicator('top')}
                       <div
                         onClick={() => !isEditing && setSelectedBlockId(isSelected ? null : block.id)}
                         className={`mx-auto max-w-xl rounded-xl border px-3.5 py-2.5 transition-colors cursor-pointer ${
@@ -1089,6 +1219,7 @@ export default function ChatScriptComposer({
                       </div>
                     )}
                   </div>
+                  {showDropAfterLast && renderDropIndicator('bottom')}
                 </div>
                 </React.Fragment>
               );
@@ -1103,8 +1234,9 @@ export default function ChatScriptComposer({
                     ref={(el) => {
                       blockRefs.current[idx] = el;
                     }}
-                    className="space-y-1.5"
+                    className="relative space-y-1.5"
                   >
+                    {showDropBefore && renderDropIndicator('top')}
                     <div
                       onClick={() => !isEditing && setSelectedBlockId(isSelected ? null : block.id)}
                       className={`mx-auto max-w-xl rounded-xl px-4 py-2.5 text-sm leading-relaxed border transition-colors cursor-pointer ${
@@ -1210,6 +1342,7 @@ export default function ChatScriptComposer({
                       </div>
                     )}
                   </div>
+                  {showDropAfterLast && renderDropIndicator('bottom')}
                 </div>
                 </React.Fragment>
               );
@@ -1230,8 +1363,9 @@ export default function ChatScriptComposer({
                   ref={(el) => {
                     blockRefs.current[idx] = el;
                   }}
-                  className="space-y-1.5"
+                  className="relative space-y-1.5"
                 >
+                {showDropBefore && renderDropIndicator('top')}
                 <div
                   className={`flex items-start gap-2.5 ${
                     isRight ? 'flex-row-reverse' : 'flex-row'
@@ -1410,6 +1544,7 @@ export default function ChatScriptComposer({
                     )}
                   </div>
                 </div>
+                {showDropAfterLast && renderDropIndicator('bottom')}
               </div>
               </React.Fragment>
             );
@@ -1419,6 +1554,39 @@ export default function ChatScriptComposer({
         )}
         <div className="h-2" />
       </div>
+
+      {/* Floating Drag Pill while dragging insertion bar */}
+      {isDraggingBar && dragTargetSlot !== null && (() => {
+        const containerRect = timelineContainerRef.current?.getBoundingClientRect();
+        const clampedY = containerRect
+          ? Math.max(containerRect.top + 24, Math.min(dragPointerY, containerRect.bottom - 24))
+          : dragPointerY;
+        const centerX = containerRect
+          ? containerRect.left + containerRect.width / 2
+          : window.innerWidth / 2;
+        const targetLabel =
+          dragTargetSlot === defaultBottomSlot
+            ? hasTrailingEnd
+              ? 'おわりの手前へ移動'
+              : '末尾へ移動'
+            : dragTargetSlot === minInsertSlot
+              ? '先頭へ移動'
+              : `${dragTargetSlot} / ${blocks.length} の位置へ移動`;
+
+        return (
+          <div
+            style={{
+              left: `${centerX}px`,
+              top: `${clampedY}px`,
+              transform: 'translate(-50%, -50%)',
+            }}
+            className="fixed z-40 pointer-events-none inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-700 text-white border-2 border-teal-800 shadow-xl text-xs font-bold whitespace-nowrap"
+          >
+            <GripVertical className="w-4 h-4 shrink-0 text-teal-100" />
+            <span>{targetLabel}</span>
+          </div>
+        );
+      })()}
 
       {/* Bottom Thumb-Zone Composer Dock */}
       <div className="shrink-0 bg-white border-t border-slate-200 shadow-[0_-4px_16px_rgba(15,23,42,0.04)]">
