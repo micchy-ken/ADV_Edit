@@ -25,7 +25,7 @@ import {
 import AccessKeyScreen from './components/AccessKeyScreen';
 import AssetPicker from './components/AssetPicker';
 import ScenarioListView from './components/ScenarioListView';
-import ScriptEditorWorkspace from './components/ScriptEditorWorkspace';
+import ScriptEditorWorkspace, { PreviewOverride } from './components/ScriptEditorWorkspace';
 import ProductionPreviewModal from './components/ProductionPreviewModal';
 import {
   Check,
@@ -45,6 +45,12 @@ interface PendingSavePayload {
   title: string;
   content: string;
   assetId: string;
+}
+
+interface PreviewSession {
+  draftId: string;
+  contentOverride?: string;
+  previewLabel?: string;
 }
 
 const AUTO_SAVE_DELAY_MS = 1000;
@@ -96,7 +102,7 @@ export default function App() {
   const [draftsError, setDraftsError] = useState<string | null>(null);
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
   const [view, setView] = useState<AppView>('list');
-  const [previewDraftId, setPreviewDraftId] = useState<string | null>(null);
+  const [previewSession, setPreviewSession] = useState<PreviewSession | null>(null);
   const [isNavMenuOpen, setIsNavMenuOpen] = useState<boolean>(false);
 
   // Auto-save state
@@ -113,8 +119,8 @@ export default function App() {
   );
 
   const previewDraft = useMemo(
-    () => drafts.find((d) => d.id === previewDraftId) ?? null,
-    [drafts, previewDraftId]
+    () => (previewSession ? drafts.find((d) => d.id === previewSession.draftId) ?? null : null),
+    [drafts, previewSession]
   );
 
   const triggerUnauthorizedPrompt = useCallback((message: string) => {
@@ -490,13 +496,17 @@ export default function App() {
     setView('list');
   };
 
-  const handleOpenPreview = () => {
+  const handleOpenPreview = (override?: PreviewOverride) => {
     if (!activeDraft) return;
-    setPreviewDraftId(activeDraft.id);
+    setPreviewSession({
+      draftId: activeDraft.id,
+      contentOverride: override?.content,
+      previewLabel: override?.label,
+    });
   };
 
   const handlePlayDraft = (draftId: string) => {
-    setPreviewDraftId(draftId);
+    setPreviewSession({ draftId });
   };
 
   const handleOpenKeySettings = () => {
@@ -751,7 +761,7 @@ export default function App() {
         <div className="shrink-0">
           <button
             type="button"
-            onClick={handleOpenPreview}
+            onClick={() => handleOpenPreview()}
             disabled={!activeDraft}
             className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 disabled:text-slate-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
@@ -801,13 +811,19 @@ export default function App() {
       </div>
 
       {/* Production Environment Preview Modal */}
-      {previewDraft && (
+      {previewDraft && previewSession && (
         <ProductionPreviewModal
           isOpen={Boolean(previewDraft)}
           title={previewDraft.title}
-          content={previewDraft.content}
+          content={previewSession.contentOverride ?? previewDraft.content}
           playerTarget={playerTarget}
-          onClose={() => setPreviewDraftId(null)}
+          previewLabel={previewSession.previewLabel}
+          onPlayFromBeginning={
+            previewSession.contentOverride
+              ? () => setPreviewSession({ draftId: previewDraft.id })
+              : undefined
+          }
+          onClose={() => setPreviewSession(null)}
         />
       )}
 

@@ -6,6 +6,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { EditorDraft, SaveStatus, ScenarioConfig } from '../types';
 import { parseBlogContent } from '../utils/parser';
+import { buildPlayFromHereScript } from '../utils/scriptLines';
 import InsertionPalette, { InsertMode } from './InsertionPalette';
 import ChatScriptComposer from './ChatScriptComposer';
 import {
@@ -21,6 +22,11 @@ import {
 
 export type EditorInputMode = 'chat' | 'text';
 
+export interface PreviewOverride {
+  content: string;
+  label?: string;
+}
+
 interface ScriptEditorWorkspaceProps {
   draft: EditorDraft;
   scenarios: Record<string, ScenarioConfig>;
@@ -29,7 +35,7 @@ interface ScriptEditorWorkspaceProps {
   saveError: string | null;
   onUpdateDraft: (patch: Partial<Pick<EditorDraft, 'title' | 'assetId' | 'content'>>) => void;
   onManualSave: () => void;
-  onOpenPreview: () => void;
+  onOpenPreview: (override?: PreviewOverride) => void;
 }
 
 function formatTime(iso: string | null): string {
@@ -134,6 +140,31 @@ export default function ScriptEditorWorkspace({
         textareaRef.current.select();
       }
     }
+  };
+
+  const handlePlayFromBlock = (blockIndex: number) => {
+    const sliced = buildPlayFromHereScript({
+      content: draft.content,
+      scenarios,
+      defaultAssetId: draft.assetId,
+      defaultTitle: draft.title,
+      startBlockIndex: blockIndex,
+    });
+    onOpenPreview({ content: sliced.content, label: sliced.previewLabel });
+  };
+
+  const handlePlayFromCursor = () => {
+    const el = textareaRef.current;
+    const pos = el ? el.selectionStart ?? 0 : 0;
+    const lineIndex = draft.content.slice(0, pos).split(/\r?\n/).length - 1;
+    const sliced = buildPlayFromHereScript({
+      content: draft.content,
+      scenarios,
+      defaultAssetId: draft.assetId,
+      defaultTitle: draft.title,
+      startLineIndex: lineIndex,
+    });
+    onOpenPreview({ content: sliced.content, label: sliced.previewLabel });
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -252,6 +283,7 @@ export default function ScriptEditorWorkspace({
           saveError={saveError}
           onUpdateDraft={onUpdateDraft}
           onManualSave={onManualSave}
+          onPlayFromHere={handlePlayFromBlock}
         />
       </div>
     );
@@ -318,9 +350,19 @@ export default function ScriptEditorWorkspace({
 
             <button
               type="button"
-              onClick={onOpenPreview}
+              onClick={handlePlayFromCursor}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-teal-800 bg-teal-50 border border-teal-200 hover:bg-teal-100 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              title="現在のカーソル行から途中再生"
+            >
+              <Play className="w-3.5 h-3.5 fill-current" />
+              <span>カーソルから再生</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onOpenPreview()}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-              title="本番Adv_Playerでプレビュー (Ctrl/Cmd + Enter)"
+              title="本番Adv_Playerで最初からプレビュー (Ctrl/Cmd + Enter)"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
               <span>プレビュー</span>

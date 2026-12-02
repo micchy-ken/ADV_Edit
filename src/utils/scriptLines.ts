@@ -452,3 +452,229 @@ export function swapAdjacentBlocks(
   lines.splice(first.startLine, second.endLine - first.startLine + 1, ...combined);
   return lines.join('\n');
 }
+
+export interface PlayFromSliceResult {
+  content: string;
+  startLineNumber: number;
+  previewLabel: string;
+}
+
+/**
+ * Build a temporary playable script starting from a specific block or line index
+ * by scanning preceding blocks and injecting the active Title, Asset, Cast,
+ * Scene (without telop so Adv_Player auto-advances without pausing), Spotlight,
+ * and Item state as a synthetic header.
+ */
+export function buildPlayFromHereScript(params: {
+  content: string;
+  scenarios: Record<string, ScenarioConfig>;
+  defaultAssetId: string;
+  defaultTitle: string;
+  startBlockIndex?: number;
+  startLineIndex?: number;
+}): PlayFromSliceResult {
+  const {
+    content,
+    scenarios,
+    defaultAssetId,
+    defaultTitle,
+    startBlockIndex,
+    startLineIndex,
+  } = params;
+
+  const lines = content.split(/\r?\n/);
+  const blocks = parseScriptBlocks(content, scenarios, defaultAssetId);
+
+  if (blocks.length === 0) {
+    return {
+      content,
+      startLineNumber: 1,
+      previewLabel: '1行目から再生',
+    };
+  }
+
+  let targetIdx = 0;
+  if (typeof startBlockIndex === 'number') {
+    targetIdx = Math.max(0, Math.min(startBlockIndex, blocks.length - 1));
+  } else if (typeof startLineIndex === 'number') {
+    const foundIdx = blocks.findIndex((b) => b.endLine >= startLineIndex);
+    targetIdx = foundIdx !== -1 ? foundIdx : blocks.length - 1;
+  }
+
+  // If the chosen block is a trailing 【おわり】/【続く】, step back to the nearest playable block
+  while (
+    targetIdx > 0 &&
+    (blocks[targetIdx].kind === 'end' || blocks[targetIdx].kind === 'continue')
+  ) {
+    targetIdx--;
+  }
+
+  const targetBlock = blocks[targetIdx];
+  const startLineNumber = targetBlock.startLine + 1;
+
+  // If starting from the very first block (or at a 【タイトル】 block), play raw slice cleanly
+  if (targetIdx === 0) {
+    return {
+      content,
+      startLineNumber,
+      previewLabel: `${startLineNumber}行目から再生`,
+    };
+  }
+
+  // Scan all blocks strictly before targetIdx to reconstruct the exact Adv_Player state
+  let latestTitle = defaultTitle.trim() || 'プレビュー';
+  let activeAssetId = defaultAssetId;
+  let latestCastRaw: string[] | null = null;
+  let implicitSpeakers: string[] = [];
+  let latestSceneName: string | undefined;
+  let activeSpotlight: string | undefined;
+  let activeItem: string | undefined;
+
+  for (let i = 0; i < targetIdx; i++) {
+    const b = blocks[i];
+
+    if (b.kind === 'title') {
+      if (b.text && b.text.trim()) {
+        latestTitle = b.text.trim();
+      }
+      continue;
+    }
+
+    if (b.kind === 'asset') {
+      activeAssetId = b.assetId || defaultAssetId;
+      latestCastRaw = null;
+      implicitSpeakers = [];
+      latestSceneName = undefined;
+      activeSpotlight = undefined;
+      activeItem = undefined;
+      continue;
+    }
+
+    if (b.kind === 'end' || b.kind === 'continue') {
+      latestCastRaw = null;
+      implicitSpeakers = [];
+      latestSceneName = undefined;
+      activeSpotlight = undefined;
+      activeItem = undefined;
+      continue;
+    }
+
+    if (b.kind === 'cast') {
+      latestCastRaw = b.characters ? [...b.characters] : [];
+      implicitSpeakers = [];
+      continue;
+    }
+
+    if (b.kind === 'scene') {
+      if (b.sceneName) {
+        // Intentionally strip sceneTitle (telop) so Adv_Player transitions immediately without pausing
+        latestSceneName = b.sceneName;
+      }
+      activeItem = undefined;
+      continue;
+    }
+
+    if (b.kind === 'spotlight') {
+      if (b.speaker) {
+        activeSpotlight = b.speaker;
+      }
+      continue;
+    }
+
+    if (b.kind === 'spotlight-end') {
+      activeSpotlight = undefined;
+      continue;
+    }
+
+    if (b.kind === 'item') {
+      if (b.itemName) {
+        activeItem = b.itemName;
+      }
+      continue;
+    }
+
+    if (b.kind === 'dialogue' && b.speaker) {
+      const speakingNames = b.speaker
+        .split(/[、,，・\.．\s\u3000]+/g)
+        .map((n) => n.trim())
+        .filter(Boolean);
+
+      if (latestCastRaw === null) {
+        for (const name of speakingNames) {
+          if (!implicitSpeakers.includes(name) && implicitSpeakers.length < 4) {
+            implicitSpeakers.push(name);
+          }
+        }
+      }
+
+      if (activeSpotlight) {
+        const isSame = speakingNames.some(
+          (n) => n.includes(activeSpotlight!) || activeSpotlight!.includes(n)
+        );
+        if (!isSame) {
+          activeSpotlight = undefined;
+        }
+      }
+
+      activeItem = undefined;
+    }
+  }
+
+  const headerLines: string[] = [];
+
+  if (targetBlock.kind !== 'title') {
+    headerLines.push('【タイトル】', latestTitle);
+  }
+
+  if (targetBlock.kind !== 'title' && targetBlock.kind !== 'asset') {
+    headerLines.push(`【${activeAssetId}】`);
+
+    // Place 【登場人物】 first after 【asset】 so Adv_Player populates initialCharacters with zero delay
+    const effectiveCast =
+      latestCastRaw !== null ? latestCastRaw : implicitSpeakers.slice(0, 4);
+    if (effectiveCast.length > 0 && targetBlock.kind !== 'cast') {
+      headerLines.push(`【登場人物】${effectiveCast.join('、')}`);
+    }
+
+    if (latestSceneName && targetBlock.kind !== 'scene') {
+      headerLines.push(`【シーン】${latestSceneName}`);
+    }
+
+    if (activeSpotlight && targetBlock.kind !== 'spotlight') {
+      headerLines.push(`【スポット】${activeSpotlight}`);
+    }
+
+    // Active item only remains visible if the target line continues narration without speech/scene change
+    if (activeItem && targetBlock.kind === 'narration') {
+      headerLines.push(`【アイテム】${activeItem}`);
+    }
+  }
+
+  const tailLines = lines.slice(targetBlock.startLine);
+  const assembled =
+    headerLines.length > 0
+      ? `${headerLines.join('\n')}\n${tailLines.join('\n')}`
+      : tailLines.join('\n');
+
+  const snippetPreview =
+    targetBlock.kind === 'dialogue' && targetBlock.speaker
+      ? `${targetBlock.speaker}: ${(targetBlock.text || '').slice(0, 14)}`
+      : targetBlock.kind === 'narration' && targetBlock.text
+        ? targetBlock.text.slice(0, 16)
+        : targetBlock.kind === 'scene' && targetBlock.sceneName
+          ? `シーン「${targetBlock.sceneName}」`
+          : '';
+
+  const previewLabel = snippetPreview
+    ? `${startLineNumber}行目から再生（${snippetPreview}${
+        (targetBlock.text?.length || 0) > 16 ? '…' : ''
+      }）`
+    : `${startLineNumber}行目から再生`;
+
+  return {
+    content: assembled,
+    startLineNumber,
+    previewLabel,
+  };
+}
+

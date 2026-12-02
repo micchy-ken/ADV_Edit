@@ -33,6 +33,7 @@ import {
   MessageSquare,
   Package,
   Pencil,
+  Play,
   Plus,
   RefreshCw,
   Send,
@@ -50,6 +51,7 @@ interface ChatScriptComposerProps {
   saveError: string | null;
   onUpdateDraft: (patch: Partial<Pick<EditorDraft, 'title' | 'assetId' | 'content'>>) => void;
   onManualSave: () => void;
+  onPlayFromHere: (blockIndex: number) => void;
 }
 
 type SheetTab = 'scenes' | 'cast' | 'effects';
@@ -117,6 +119,7 @@ export default function ChatScriptComposer({
   saveError,
   onUpdateDraft,
   onManualSave,
+  onPlayFromHere,
 }: ChatScriptComposerProps) {
   const activeAsset =
     scenarios[draft.assetId] || scenarios[Object.keys(scenarios)[0]];
@@ -1198,6 +1201,22 @@ export default function ChatScriptComposer({
                         className="mt-2.5 pt-2 border-t border-slate-100 flex flex-wrap items-center justify-end gap-1"
                         onClick={(e) => e.stopPropagation()}
                       >
+                        {block.kind !== 'title' &&
+                          block.kind !== 'asset' &&
+                          block.kind !== 'end' &&
+                          block.kind !== 'continue' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedBlockId(null);
+                                onPlayFromHere(idx);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+                            >
+                              <Play className="w-3 h-3 fill-current" />
+                              <span>ここから再生</span>
+                            </button>
+                          )}
                         {idx >= minInsertSlot && (
                           <button
                             type="button"
@@ -1325,6 +1344,17 @@ export default function ChatScriptComposer({
                         className="mt-2 pt-2 border-t border-slate-300/60 flex flex-wrap items-center justify-end gap-1"
                         onClick={(e) => e.stopPropagation()}
                       >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedBlockId(null);
+                            onPlayFromHere(idx);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+                        >
+                          <Play className="w-3 h-3 fill-current" />
+                          <span>ここから再生</span>
+                        </button>
                         {idx >= minInsertSlot && (
                           <button
                             type="button"
@@ -1526,6 +1556,17 @@ export default function ChatScriptComposer({
                         className="mt-2.5 pt-2 border-t border-slate-200/70 flex flex-wrap items-center justify-end gap-1"
                         onClick={(e) => e.stopPropagation()}
                       >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedBlockId(null);
+                            onPlayFromHere(idx);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+                        >
+                          <Play className="w-3 h-3 fill-current" />
+                          <span>ここから再生</span>
+                        </button>
                         {idx >= minInsertSlot && (
                           <button
                             type="button"

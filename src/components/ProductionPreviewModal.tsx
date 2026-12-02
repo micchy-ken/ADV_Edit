@@ -5,13 +5,15 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { PlayerTargetConfig } from '../services/githubScenarioSync';
-import { ExternalLink, Monitor, RotateCcw, Smartphone, X } from 'lucide-react';
+import { ExternalLink, Monitor, RotateCcw, SkipBack, Smartphone, X } from 'lucide-react';
 
 interface ProductionPreviewModalProps {
   isOpen: boolean;
   title: string;
   content: string;
   playerTarget: PlayerTargetConfig;
+  previewLabel?: string;
+  onPlayFromBeginning?: () => void;
   onClose: () => void;
 }
 
@@ -20,6 +22,8 @@ export default function ProductionPreviewModal({
   title,
   content,
   playerTarget,
+  previewLabel,
+  onPlayFromBeginning,
   onClose,
 }: ProductionPreviewModalProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -56,13 +60,17 @@ export default function ProductionPreviewModal({
     if (isOpen) {
       setIsReady(false);
     }
-  }, [isOpen, reloadSeed, playerTarget.id]);
+  }, [isOpen, reloadSeed, playerTarget.id, previewLabel]);
 
   if (!isOpen) return null;
 
   // Empty ?content= puts production Adv_Player straight into clean player-only mode
   // without triggering URL scraping, then accepts unlimited-length scripts via postMessage.
-  const iframeSrc = `${playerTarget.playerUrl}?content=&preview_ts=${reloadSeed}`;
+  const isPartial = Boolean(previewLabel);
+  const iframeKey = `${playerTarget.id}-${isPartial ? 'partial' : 'full'}-${reloadSeed}`;
+  const iframeSrc = `${playerTarget.playerUrl}?content=&preview_ts=${reloadSeed}&mode=${
+    isPartial ? 'partial' : 'full'
+  }`;
 
   const handleIframeLoad = () => {
     // Dispatch immediately and once more after React listener hydration inside iframe
@@ -78,6 +86,13 @@ export default function ProductionPreviewModal({
     setReloadSeed((prev) => prev + 1);
   };
 
+  const handleSwitchToFull = () => {
+    if (!onPlayFromBeginning) return;
+    setIsReady(false);
+    setReloadSeed((prev) => prev + 1);
+    onPlayFromBeginning();
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex flex-col"
@@ -86,12 +101,18 @@ export default function ProductionPreviewModal({
       aria-label="本番プレイヤープレビュー"
     >
       {/* Modal Header Bar */}
-      <div className="px-4 sm:px-6 py-3 bg-slate-900 border-b border-slate-800 flex items-center justify-between gap-4 text-white shrink-0">
-        <div className="min-w-0 flex items-center gap-3">
+      <div className="px-4 sm:px-6 py-3 bg-slate-900 border-b border-slate-800 flex items-center justify-between gap-3 text-white shrink-0">
+        <div className="min-w-0 flex items-center gap-2.5">
           <span className="text-sm font-semibold truncate">{title || 'プレビュー'}</span>
-          <span className="hidden sm:inline text-xs text-slate-400 whitespace-nowrap">
-            本番環境連携 · {playerTarget.displayHost}
-          </span>
+          {previewLabel ? (
+            <span className="px-2 py-0.5 text-[11px] font-semibold bg-teal-600/25 text-teal-200 border border-teal-500/40 rounded-md truncate max-w-[220px] sm:max-w-xs">
+              {previewLabel}
+            </span>
+          ) : (
+            <span className="hidden sm:inline text-xs text-slate-400 whitespace-nowrap">
+              本番環境連携 · {playerTarget.displayHost}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -123,13 +144,26 @@ export default function ProductionPreviewModal({
             </button>
           </div>
 
+          {isPartial && onPlayFromBeginning && (
+            <button
+              type="button"
+              onClick={handleSwitchToFull}
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-teal-200 bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              title="シナリオの先頭から再生する"
+            >
+              <SkipBack className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">先頭から再生</span>
+              <span className="sm:hidden">先頭</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleReload}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>最初から再生</span>
+            <span>{isPartial ? '再再生' : '最初から再生'}</span>
           </button>
 
           <a
@@ -164,7 +198,7 @@ export default function ProductionPreviewModal({
           }`}
         >
           <iframe
-            key={`${playerTarget.id}-${reloadSeed}`}
+            key={iframeKey}
             ref={iframeRef}
             src={iframeSrc}
             title="Adv_Player 本番プレビュー"
