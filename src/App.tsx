@@ -421,14 +421,21 @@ export default function App() {
     }
   };
 
-  const handleToggleArchiveDraft = async (draftId: string, archived: boolean) => {
+  const handleToggleArchiveDraft = async (
+    draftId: string,
+    archived: boolean
+  ): Promise<boolean> => {
     setDraftsError(null);
     // Optimistic update
     setDrafts((prev) =>
       prev.map((d) => (d.id === draftId ? { ...d, archived } : d))
     );
     try {
-      await draftRepository.setArchived(draftId, archived);
+      const confirmedArchived = await draftRepository.setArchived(draftId, archived);
+      setDrafts((prev) =>
+        prev.map((d) => (d.id === draftId ? { ...d, archived: confirmedArchived } : d))
+      );
+      return true;
     } catch (err: unknown) {
       // Roll back on failure
       setDrafts((prev) =>
@@ -441,6 +448,7 @@ export default function App() {
           err instanceof Error ? err.message : 'アーカイブ状態の更新に失敗しました。'
         );
       }
+      return false;
     }
   };
 

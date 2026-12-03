@@ -8,7 +8,6 @@ import { parseBlogContent } from '../utils/parser';
 
 export const POSTGREST_BASE_URL = 'https://micchy.synology.me:9945';
 export const ACCESS_KEY_STORAGE_KEY = 'editor_access_key';
-const ARCHIVED_IDS_STORAGE_KEY = 'adv_archived_document_ids_v1';
 
 export class UnauthorizedError extends Error {
   public readonly status = 401;
@@ -49,53 +48,6 @@ export function clearStoredAccessKey(): void {
   } catch {
     // Ignore storage errors
   }
-}
-
-function getLocalArchivedIds(): Set<string> {
-  try {
-    const raw = window.localStorage.getItem(ARCHIVED_IDS_STORAGE_KEY);
-    if (!raw) return new Set();
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return new Set();
-    return new Set(parsed.filter((v): v is string => typeof v === 'string'));
-  } catch {
-    return new Set();
-  }
-}
-
-function setLocalArchivedId(id: string, archived: boolean): void {
-  try {
-    const set = getLocalArchivedIds();
-    if (archived) {
-      set.add(id);
-    } else {
-      set.delete(id);
-    }
-    window.localStorage.setItem(ARCHIVED_IDS_STORAGE_KEY, JSON.stringify(Array.from(set)));
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-type RemoteArchiveColumn = 'is_archived' | 'archived' | 'archived_at' | null;
-
-function detectRemoteArchiveColumn(row?: DocumentRecord): RemoteArchiveColumn {
-  if (!row || typeof row !== 'object') return null;
-  if ('is_archived' in row) return 'is_archived';
-  if ('archived' in row) return 'archived';
-  if ('archived_at' in row) return 'archived_at';
-  return null;
-}
-
-function resolveArchivedFlag(
-  row: DocumentRecord,
-  remoteColumn: RemoteArchiveColumn,
-  localArchivedIds: Set<string>
-): boolean {
-  if (remoteColumn === 'is_archived') return Boolean(row.is_archived);
-  if (remoteColumn === 'archived') return Boolean(row.archived);
-  if (remoteColumn === 'archived_at') return Boolean(row.archived_at);
-  return localArchivedIds.has(row.id);
 }
 
 /**
@@ -173,8 +125,6 @@ export function buildStarterScript(asset: ScenarioConfig, title?: string): strin
 function mapDocumentToDraft(
   doc: DocumentRecord,
   scenarios: Record<string, ScenarioConfig>,
-  remoteColumn: RemoteArchiveColumn,
-  localArchivedIds: Set<string>,
   preferredAssetId?: string
 ): EditorDraft {
   const content = typeof doc.content === 'string' ? doc.content : '';
@@ -185,7 +135,7 @@ function mapDocumentToDraft(
     content,
     createdAt: doc.created_at,
     updatedAt: doc.updated_at,
-    archived: resolveArchivedFlag(doc, remoteColumn, localArchivedIds),
+    archived: Boolean(doc.archived),
   };
 }
 
@@ -257,8 +207,6 @@ async function postgrestFetch(
 }
 
 class PostgrestDraftRepository {
-  private remoteArchiveColumn: RemoteArchiveColumn = null;
-
   async list(
     scenarios: Record<string, ScenarioConfig>,
     accessKeyOverride?: string
@@ -270,14 +218,7 @@ class PostgrestDraftRepository {
     const rows = (await res.json()) as DocumentRecord[];
     if (!Array.isArray(rows)) return [];
 
-    if (rows.length > 0) {
-      this.remoteArchiveColumn = detectRemoteArchiveColumn(rows[0]);
-    }
-    const localArchivedIds = getLocalArchivedIds();
-
-    return rows.map((row) =>
-      mapDocumentToDraft(row, scenarios, this.remoteArchiveColumn, localArchivedIds)
-    );
+    return rows.map((row) => mapDocumentToDraft(row, scenarios));
   }
 
   async create(
@@ -292,6 +233,7 @@ class PostgrestDraftRepository {
       body: {
         title: input.title.trim() || `${input.assetId} の新規シナリオ`,
         content: input.content,
+        archived: false,
       },
     });
 
@@ -301,18 +243,7 @@ class PostgrestDraftRepository {
       throw new ApiRequestError(500, '作成されたドキュメントのレスポンスが空でした。');
     }
 
-    const detected = detectRemoteArchiveColumn(created);
-    if (detected) {
-      this.remoteArchiveColumn = detected;
-    }
-
-    return mapDocumentToDraft(
-      created,
-      scenarios,
-      this.remoteArchiveColumn,
-      getLocalArchivedIds(),
-      input.assetId
-    );
+    return mapDocumentToDraft(created, scenarios, input.assetId);
   }
 
   async update(
@@ -346,13 +277,7 @@ class PostgrestDraftRepository {
       if (row && row.id) {
         return {
           updatedAt: row.updated_at || updatedAt,
-          draft: mapDocumentToDraft(
-            row,
-            scenarios,
-            this.remoteArchiveColumn,
-            getLocalArchivedIds(),
-            preferredAssetId
-          ),
+          draft: mapDocumentToDraft(row, scenarios, preferredAssetId),
         };
       }
     } catch {
@@ -362,23 +287,33 @@ class PostgrestDraftRepository {
     return { updatedAt };
   }
 
-  async setArchived(id: string, archived: boolean): Promise<void> {
+  async setArchived(id: string, archived: boolean): Promise<boolean> {
     const encodedId = assertValidDocumentId(id);
-    setLocalArchivedId(id, archived);
+    const res = await postgrestFetch(`/documents?id=eq.${encodedId}`, {
+      method: 'PATCH',
+      extraHeaders: {
+        Prefer: 'return=representation',
+      },
+      body: {
+        archived,
+      },
+    });
 
-    if (!this.remoteArchiveColumn) {
-      return;
+    if (res.status === 204) {
+      return archived;
     }
 
-    const body: Record<string, unknown> =
-      this.remoteArchiveColumn === 'archived_at'
-        ? { archived_at: archived ? new Date().toISOString() : null }
-        : { [this.remoteArchiveColumn]: archived };
+    try {
+      const data = (await res.json()) as DocumentRecord | DocumentRecord[];
+      const row = Array.isArray(data) ? data[0] : data;
+      if (row && typeof row.archived === 'boolean') {
+        return row.archived;
+      }
+    } catch {
+      // Empty response body is fine for PATCH
+    }
 
-    await postgrestFetch(`/documents?id=eq.${encodedId}`, {
-      method: 'PATCH',
-      body,
-    });
+    return archived;
   }
 
   async remove(id: string): Promise<void> {
@@ -386,7 +321,6 @@ class PostgrestDraftRepository {
     await postgrestFetch(`/documents?id=eq.${encodedId}`, {
       method: 'DELETE',
     });
-    setLocalArchivedId(id, false);
   }
 }
 

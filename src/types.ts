@@ -73,9 +73,7 @@ export interface DocumentRecord {
   content: string;
   created_at: string;
   updated_at: string;
-  is_archived?: boolean;
-  archived?: boolean;
-  archived_at?: string | null;
+  archived?: boolean | null;
 }
 
 /**

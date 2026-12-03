@@ -30,7 +30,7 @@ interface ScenarioListViewProps {
   draftsError: string | null;
   onPlayDraft: (draftId: string) => void;
   onOpenDraft: (draftId: string) => void;
-  onToggleArchive: (draftId: string, archived: boolean) => Promise<void> | void;
+  onToggleArchive: (draftId: string, archived: boolean) => Promise<boolean | void> | boolean | void;
   onDeleteDraft: (draftId: string) => void;
   onRefreshDrafts: () => void;
   onCreateNew: () => void;
@@ -144,14 +144,16 @@ export default function ScenarioListView({
 
   const handleArchiveClick = async (draft: EditorDraft) => {
     setConfirmDeleteId(null);
-    await onToggleArchive(draft.id, true);
-    setLastArchivedInfo({ id: draft.id, title: draft.title });
+    const ok = await onToggleArchive(draft.id, true);
+    if (ok !== false) {
+      setLastArchivedInfo({ id: draft.id, title: draft.title });
+    }
   };
 
   const handleRestoreClick = async (draftId: string) => {
     setConfirmDeleteId(null);
-    await onToggleArchive(draftId, false);
-    if (lastArchivedInfo?.id === draftId) {
+    const ok = await onToggleArchive(draftId, false);
+    if (ok !== false && lastArchivedInfo?.id === draftId) {
       setLastArchivedInfo(null);
     }
   };
@@ -470,6 +472,9 @@ export default function ScenarioListView({
                               type="button"
                               onClick={() => {
                                 setConfirmDeleteId(null);
+                                if (lastArchivedInfo?.id === draft.id) {
+                                  setLastArchivedInfo(null);
+                                }
                                 onDeleteDraft(draft.id);
                               }}
                               className="px-2.5 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg cursor-pointer"
@@ -514,27 +519,27 @@ export default function ScenarioListView({
                                 <span>アーカイブ</span>
                               </button>
                             ) : (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => handleRestoreClick(draft.id)}
-                                  title="一覧へ戻す"
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-lg hover:bg-teal-100 transition-colors cursor-pointer"
-                                >
-                                  <ArchiveRestore className="w-3.5 h-3.5" />
-                                  <span>復元</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteId(draft.id)}
-                                  aria-label={`${draft.title} を削除`}
-                                  title="完全に削除"
-                                  className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              </>
+                              <button
+                                type="button"
+                                onClick={() => handleRestoreClick(draft.id)}
+                                title="一覧へ戻す"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-lg hover:bg-teal-100 transition-colors cursor-pointer"
+                              >
+                                <ArchiveRestore className="w-3.5 h-3.5" />
+                                <span>復元</span>
+                              </button>
                             )}
+
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(draft.id)}
+                              aria-label={`${draft.title} を削除`}
+                              title="削除"
+                              className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-slate-500 bg-white border border-slate-200 hover:text-red-700 hover:bg-red-50 hover:border-red-200 rounded-lg transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span className="hidden xl:inline">削除</span>
+                            </button>
                           </div>
                         )}
                       </td>
@@ -593,6 +598,9 @@ export default function ScenarioListView({
                           type="button"
                           onClick={() => {
                             setConfirmDeleteId(null);
+                            if (lastArchivedInfo?.id === draft.id) {
+                              setLastArchivedInfo(null);
+                            }
                             onDeleteDraft(draft.id);
                           }}
                           className="px-3 py-2 text-xs font-semibold text-white bg-red-600 rounded-lg cursor-pointer"
@@ -634,25 +642,25 @@ export default function ScenarioListView({
                             <span>アーカイブ</span>
                           </button>
                         ) : (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => handleRestoreClick(draft.id)}
-                              className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-teal-800 bg-teal-50 border border-teal-200 rounded-lg cursor-pointer"
-                            >
-                              <ArchiveRestore className="w-3.5 h-3.5" />
-                              <span>一覧へ戻す</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(draft.id)}
-                              aria-label={`${draft.title} を削除`}
-                              className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </>
+                          <button
+                            type="button"
+                            onClick={() => handleRestoreClick(draft.id)}
+                            className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-teal-800 bg-teal-50 border border-teal-200 rounded-lg cursor-pointer"
+                          >
+                            <ArchiveRestore className="w-3.5 h-3.5" />
+                            <span>一覧へ戻す</span>
+                          </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(draft.id)}
+                          aria-label={`${draft.title} を削除`}
+                          title="削除"
+                          className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-slate-500 bg-white border border-slate-200 hover:text-red-700 hover:bg-red-50 hover:border-red-200 rounded-lg cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>削除</span>
+                        </button>
                       </>
                     )}
                   </div>
