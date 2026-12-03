@@ -795,6 +795,7 @@ export default function App() {
           <ScriptEditorWorkspace
             draft={activeDraft}
             scenarios={scenarios}
+            playerTarget={playerTarget}
             saveStatus={saveStatus}
             lastSavedAt={lastSavedAt}
             saveError={saveError}

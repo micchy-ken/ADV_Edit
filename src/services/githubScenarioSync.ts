@@ -79,6 +79,14 @@ export function getCacheKeyForTarget(targetId: PlayerTargetId): string {
   return `adv-editor-github-scenarios-cache-${targetId}-v1`;
 }
 
+/**
+ * Generate the blog HTML anchor tag that launches the currently selected Adv_Player with `?auto=1`.
+ */
+export function buildPlayerLaunchLinkTag(target: PlayerTargetConfig): string {
+  const baseUrl = target.playerUrl.endsWith('/') ? target.playerUrl : `${target.playerUrl}/`;
+  return `<p><a href="${baseUrl}?auto=1" referrerpolicy="unsafe-url" target="_blank">プレイヤーを起動</a></p>`;
+}
+
 interface CachedScenariosPayload {
   scenarios: Record<string, ScenarioConfig>;
   branch: string;

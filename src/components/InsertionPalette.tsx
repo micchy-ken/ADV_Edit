@@ -5,6 +5,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { ScenarioConfig } from '../types';
+import type { PlayerTargetConfig } from '../services/githubScenarioSync';
 import SafeImage from './SafeImage';
 import {
   SharedSceneInsertPanel,
@@ -17,6 +18,7 @@ export type InsertMode = 'line' | 'inline' | 'title-block';
 interface InsertionPaletteProps {
   scenarios: Record<string, ScenarioConfig>;
   activeAssetId: string;
+  playerTarget: PlayerTargetConfig;
   defaultTitle?: string;
   onChangeActiveAsset: (assetId: string) => void;
   onInsert: (snippet: string, options?: { mode?: InsertMode; cursorOffsetFromEnd?: number }) => void;
@@ -27,6 +29,7 @@ type PaletteTab = 'characters' | 'scenes' | 'structure';
 export default function InsertionPalette({
   scenarios,
   activeAssetId,
+  playerTarget,
   defaultTitle,
   onChangeActiveAsset,
   onInsert,
@@ -367,6 +370,7 @@ export default function InsertionPalette({
           <SharedStructureEffectsPanel
             scenarios={scenarios}
             activeAsset={activeAsset}
+            playerTarget={playerTarget}
             defaultTitle={defaultTitle}
             highlightedCharacterKeys={selectedCast}
             allowAssetSwitch

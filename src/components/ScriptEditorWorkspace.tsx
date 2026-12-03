@@ -5,6 +5,7 @@
 
 import React, { useMemo, useRef, useState } from 'react';
 import { EditorDraft, SaveStatus, ScenarioConfig } from '../types';
+import type { PlayerTargetConfig } from '../services/githubScenarioSync';
 import { parseBlogContent } from '../utils/parser';
 import { buildPlayFromHereScript } from '../utils/scriptLines';
 import InsertionPalette, { InsertMode } from './InsertionPalette';
@@ -30,6 +31,7 @@ export interface PreviewOverride {
 interface ScriptEditorWorkspaceProps {
   draft: EditorDraft;
   scenarios: Record<string, ScenarioConfig>;
+  playerTarget: PlayerTargetConfig;
   saveStatus: SaveStatus;
   lastSavedAt: string | null;
   saveError: string | null;
@@ -54,6 +56,7 @@ function formatTime(iso: string | null): string {
 export default function ScriptEditorWorkspace({
   draft,
   scenarios,
+  playerTarget,
   saveStatus,
   lastSavedAt,
   saveError,
@@ -278,6 +281,7 @@ export default function ScriptEditorWorkspace({
         <ChatScriptComposer
           draft={draft}
           scenarios={scenarios}
+          playerTarget={playerTarget}
           saveStatus={saveStatus}
           lastSavedAt={lastSavedAt}
           saveError={saveError}
@@ -297,6 +301,7 @@ export default function ScriptEditorWorkspace({
         <InsertionPalette
           scenarios={scenarios}
           activeAssetId={draft.assetId}
+          playerTarget={playerTarget}
           defaultTitle={draft.title}
           onChangeActiveAsset={(nextAssetId) => onUpdateDraft({ assetId: nextAssetId })}
           onInsert={handleInsert}

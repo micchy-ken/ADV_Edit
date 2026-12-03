@@ -5,6 +5,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CharacterConfig, EditorDraft, SaveStatus, ScenarioConfig } from '../types';
+import type { PlayerTargetConfig } from '../services/githubScenarioSync';
 import {
   deleteScriptBlock,
   insertSnippetAtSlot,
@@ -46,6 +47,7 @@ import {
 interface ChatScriptComposerProps {
   draft: EditorDraft;
   scenarios: Record<string, ScenarioConfig>;
+  playerTarget: PlayerTargetConfig;
   saveStatus: SaveStatus;
   lastSavedAt: string | null;
   saveError: string | null;
@@ -114,6 +116,7 @@ function getRegisteredCastAt(
 export default function ChatScriptComposer({
   draft,
   scenarios,
+  playerTarget,
   saveStatus,
   lastSavedAt,
   saveError,
@@ -2025,6 +2028,7 @@ export default function ChatScriptComposer({
                 <SharedStructureEffectsPanel
                   scenarios={scenarios}
                   activeAsset={activeAsset}
+                  playerTarget={playerTarget}
                   defaultTitle={draft.title}
                   highlightedCharacterKeys={activeCastCharacters.map((c) => c.key)}
                   allowAssetSwitch={false}

@@ -5,10 +5,17 @@
 
 import React, { useMemo, useState } from 'react';
 import { CharacterConfig, ScenarioConfig } from '../types';
+import {
+  buildPlayerLaunchLinkTag,
+  PlayerTargetConfig,
+} from '../services/githubScenarioSync';
 import SafeImage from './SafeImage';
 import {
+  Check,
   ChevronDown,
   ChevronUp,
+  Copy,
+  ExternalLink,
   Image as ImageIcon,
   Layers,
   Link as LinkIcon,
@@ -158,6 +165,7 @@ export function SharedSceneInsertPanel({
 interface SharedStructureEffectsPanelProps {
   scenarios: Record<string, ScenarioConfig>;
   activeAsset: ScenarioConfig;
+  playerTarget: PlayerTargetConfig;
   defaultTitle?: string;
   /** Optional list of character keys currently registered in 【登場人物】 to highlight & sort first */
   highlightedCharacterKeys?: string[];
@@ -173,6 +181,7 @@ interface SharedStructureEffectsPanelProps {
 export function SharedStructureEffectsPanel({
   scenarios,
   activeAsset,
+  playerTarget,
   defaultTitle,
   highlightedCharacterKeys = [],
   allowAssetSwitch = false,
@@ -181,6 +190,22 @@ export function SharedStructureEffectsPanel({
   const [isSpotlightPickerOpen, setIsSpotlightPickerOpen] = useState(false);
   const [titleInput, setTitleInput] = useState('');
   const [continueUrl, setContinueUrl] = useState('');
+  const [copiedLaunchTag, setCopiedLaunchTag] = useState(false);
+
+  const playerLaunchLinkTag = useMemo(
+    () => buildPlayerLaunchLinkTag(playerTarget),
+    [playerTarget]
+  );
+
+  const handleCopyLaunchTag = async () => {
+    try {
+      await navigator.clipboard.writeText(playerLaunchLinkTag);
+      setCopiedLaunchTag(true);
+      window.setTimeout(() => setCopiedLaunchTag(false), 1800);
+    } catch {
+      // Ignore clipboard permission errors
+    }
+  };
 
   const assetIds = useMemo(() => Object.keys(scenarios), [scenarios]);
 
@@ -440,6 +465,52 @@ export function SharedStructureEffectsPanel({
             className="px-3 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             【続く】挿入
+          </button>
+        </div>
+      </div>
+
+      {/* 4.5. Player Auto-Launch HTML Link Tag (Matches Selected Player Target) */}
+      <div className="space-y-2.5 pt-4 border-t border-slate-200">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="font-semibold text-slate-700 flex items-center gap-1.5">
+            <ExternalLink className="w-3.5 h-3.5 text-teal-700" />
+            <span>プレイヤー起動リンク（HTML）</span>
+          </span>
+          <span className="text-[11px] font-mono text-slate-500 truncate">
+            {playerTarget.label}
+          </span>
+        </div>
+
+        <div className="px-2.5 py-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-mono text-slate-600 break-all leading-relaxed select-all">
+          {playerLaunchLinkTag}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onInsertSnippet(playerLaunchLinkTag)}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>起動リンクタグを挿入</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleCopyLaunchTag}
+            title="起動リンクタグをコピー"
+            className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            {copiedLaunchTag ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-teal-700" />
+                <span className="text-teal-700">コピー済</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5" />
+                <span>コピー</span>
+              </>
+            )}
           </button>
         </div>
       </div>
