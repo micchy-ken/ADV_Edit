@@ -4,7 +4,7 @@
  */
 
 import React, { useMemo, useRef, useState } from 'react';
-import { EditorDraft, SaveStatus, ScenarioConfig } from '../types';
+import { EditorDraft, PlayerPlaybackMode, SaveStatus, ScenarioConfig } from '../types';
 import type { PlayerTargetConfig } from '../services/githubScenarioSync';
 import { parseBlogContent } from '../utils/parser';
 import { buildPlayFromHereScript } from '../utils/scriptLines';
@@ -15,6 +15,7 @@ import {
   Check,
   Copy,
   FileText,
+  Film,
   MessageSquare,
   Play,
   Plus,
@@ -37,7 +38,7 @@ interface ScriptEditorWorkspaceProps {
   saveError: string | null;
   onUpdateDraft: (patch: Partial<Pick<EditorDraft, 'title' | 'assetId' | 'content'>>) => void;
   onManualSave: () => void;
-  onOpenPreview: (override?: PreviewOverride) => void;
+  onOpenPreview: (override?: PreviewOverride, mode?: PlayerPlaybackMode) => void;
 }
 
 function formatTime(iso: string | null): string {
@@ -332,7 +333,7 @@ export default function ScriptEditorWorkspace({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {modeSwitcher}
 
             <button
@@ -365,12 +366,22 @@ export default function ScriptEditorWorkspace({
 
             <button
               type="button"
-              onClick={() => onOpenPreview()}
+              onClick={() => onOpenPreview(undefined, 'standard')}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
               title="本番Adv_Playerで最初からプレビュー (Ctrl/Cmd + Enter)"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
               <span>プレビュー</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onOpenPreview(undefined, 'cinema')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              title="シネマモードでプレビュー (?mode=cinema)"
+            >
+              <Film className="w-3.5 h-3.5" />
+              <span>シネマ再生</span>
             </button>
           </div>
         </div>

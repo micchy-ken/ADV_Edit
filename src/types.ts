@@ -93,6 +93,8 @@ export type SaveStatus = 'idle' | 'unsaved' | 'saving' | 'saved' | 'error';
 
 export type AssetSyncSource = 'github' | 'cache' | 'bundled';
 
+export type PlayerPlaybackMode = 'standard' | 'cinema';
+
 export interface AssetSyncState {
   status: 'idle' | 'syncing' | 'ready' | 'error';
   source: AssetSyncSource;

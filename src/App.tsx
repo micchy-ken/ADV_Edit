@@ -4,7 +4,13 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AssetSyncState, EditorDraft, SaveStatus, ScenarioConfig } from './types';
+import {
+  AssetSyncState,
+  EditorDraft,
+  PlayerPlaybackMode,
+  SaveStatus,
+  ScenarioConfig,
+} from './types';
 import { DEFAULT_SCENARIOS } from './data/scenarios';
 import {
   getPlayerTargetConfig,
@@ -31,6 +37,7 @@ import {
   Check,
   ChevronDown,
   FileText,
+  Film,
   KeyRound,
   Layers,
   PenLine,
@@ -49,6 +56,7 @@ interface PendingSavePayload {
 
 interface PreviewSession {
   draftId: string;
+  playbackMode: PlayerPlaybackMode;
   contentOverride?: string;
   previewLabel?: string;
 }
@@ -504,17 +512,24 @@ export default function App() {
     setView('list');
   };
 
-  const handleOpenPreview = (override?: PreviewOverride) => {
+  const handleOpenPreview = (
+    override?: PreviewOverride,
+    playbackMode: PlayerPlaybackMode = 'standard'
+  ) => {
     if (!activeDraft) return;
     setPreviewSession({
       draftId: activeDraft.id,
+      playbackMode,
       contentOverride: override?.content,
       previewLabel: override?.label,
     });
   };
 
-  const handlePlayDraft = (draftId: string) => {
-    setPreviewSession({ draftId });
+  const handlePlayDraft = (
+    draftId: string,
+    playbackMode: PlayerPlaybackMode = 'standard'
+  ) => {
+    setPreviewSession({ draftId, playbackMode });
   };
 
   const handleOpenKeySettings = () => {
@@ -765,17 +780,29 @@ export default function App() {
           </button>
         </nav>
 
-        {/* Zone 3: Single primary CTA button */}
-        <div className="shrink-0">
+        {/* Zone 3: Preview CTA buttons (Standard + Cinema Mode) */}
+        <div className="shrink-0 flex items-center gap-1.5 sm:gap-2">
           <button
             type="button"
-            onClick={() => handleOpenPreview()}
+            onClick={() => handleOpenPreview(undefined, 'standard')}
             disabled={!activeDraft}
-            className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 disabled:text-slate-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs sm:text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 disabled:text-slate-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Play className="w-3.5 h-3.5 fill-current" />
             <span className="sm:hidden">プレビュー</span>
             <span className="hidden sm:inline">本番プレビュー</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleOpenPreview(undefined, 'cinema')}
+            disabled={!activeDraft}
+            title="シネマモードで本番プレビュー (?mode=cinema)"
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs sm:text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 disabled:text-slate-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Film className="w-3.5 h-3.5" />
+            <span className="sm:hidden">シネマ</span>
+            <span className="hidden sm:inline">シネマ再生</span>
           </button>
         </div>
       </header>
@@ -826,10 +853,18 @@ export default function App() {
           title={previewDraft.title}
           content={previewSession.contentOverride ?? previewDraft.content}
           playerTarget={playerTarget}
+          playbackMode={previewSession.playbackMode}
+          onChangePlaybackMode={(nextMode) =>
+            setPreviewSession((prev) => (prev ? { ...prev, playbackMode: nextMode } : prev))
+          }
           previewLabel={previewSession.previewLabel}
           onPlayFromBeginning={
             previewSession.contentOverride
-              ? () => setPreviewSession({ draftId: previewDraft.id })
+              ? () =>
+                  setPreviewSession({
+                    draftId: previewDraft.id,
+                    playbackMode: previewSession.playbackMode,
+                  })
               : undefined
           }
           onClose={() => setPreviewSession(null)}

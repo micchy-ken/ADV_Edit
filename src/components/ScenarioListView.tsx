@@ -4,7 +4,7 @@
  */
 
 import React, { useMemo, useState } from 'react';
-import { EditorDraft } from '../types';
+import { EditorDraft, PlayerPlaybackMode } from '../types';
 import {
   Archive,
   ArchiveRestore,
@@ -12,6 +12,7 @@ import {
   ArrowUp,
   ArrowUpDown,
   FileText,
+  Film,
   Play,
   Plus,
   RefreshCw,
@@ -28,7 +29,7 @@ interface ScenarioListViewProps {
   activeDraftId: string | null;
   isLoadingDrafts: boolean;
   draftsError: string | null;
-  onPlayDraft: (draftId: string) => void;
+  onPlayDraft: (draftId: string, mode?: PlayerPlaybackMode) => void;
   onOpenDraft: (draftId: string) => void;
   onToggleArchive: (draftId: string, archived: boolean) => Promise<boolean | void> | boolean | void;
   onDeleteDraft: (draftId: string) => void;
@@ -385,7 +386,7 @@ export default function ScenarioListView({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600">
-                  <th className="py-3 pl-5 pr-3 w-[16%] whitespace-nowrap">
+                  <th className="py-3 pl-5 pr-3 w-[14%] whitespace-nowrap">
                     <button
                       type="button"
                       onClick={() => handleSort('assetId')}
@@ -395,7 +396,7 @@ export default function ScenarioListView({
                       {renderSortIcon('assetId')}
                     </button>
                   </th>
-                  <th className="py-3 px-3 w-[30%]">
+                  <th className="py-3 px-3 w-[28%]">
                     <button
                       type="button"
                       onClick={() => handleSort('title')}
@@ -405,7 +406,7 @@ export default function ScenarioListView({
                       {renderSortIcon('title')}
                     </button>
                   </th>
-                  <th className="py-3 px-3 w-[16%] whitespace-nowrap">
+                  <th className="py-3 px-3 w-[15%] whitespace-nowrap">
                     <button
                       type="button"
                       onClick={() => handleSort('createdAt')}
@@ -415,7 +416,7 @@ export default function ScenarioListView({
                       {renderSortIcon('createdAt')}
                     </button>
                   </th>
-                  <th className="py-3 px-3 w-[16%] whitespace-nowrap">
+                  <th className="py-3 px-3 w-[15%] whitespace-nowrap">
                     <button
                       type="button"
                       onClick={() => handleSort('updatedAt')}
@@ -425,7 +426,7 @@ export default function ScenarioListView({
                       {renderSortIcon('updatedAt')}
                     </button>
                   </th>
-                  <th className="py-3 pl-3 pr-5 w-[22%] text-right whitespace-nowrap">
+                  <th className="py-3 pl-3 pr-5 w-[28%] text-right whitespace-nowrap">
                     操作
                   </th>
                 </tr>
@@ -493,12 +494,21 @@ export default function ScenarioListView({
                           <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => onPlayDraft(draft.id)}
+                              onClick={() => onPlayDraft(draft.id, 'standard')}
                               title="本番環境で再生"
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer"
                             >
                               <Play className="w-3 h-3 fill-current" />
                               <span>再生</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onPlayDraft(draft.id, 'cinema')}
+                              title="シネマモードで再生 (?mode=cinema)"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                            >
+                              <Film className="w-3 h-3" />
+                              <span>シネマ</span>
                             </button>
                             <button
                               type="button"
@@ -591,7 +601,7 @@ export default function ScenarioListView({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-end gap-2 pt-1">
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                     {isConfirmingDelete ? (
                       <>
                         <button
@@ -619,11 +629,20 @@ export default function ScenarioListView({
                       <>
                         <button
                           type="button"
-                          onClick={() => onPlayDraft(draft.id)}
+                          onClick={() => onPlayDraft(draft.id, 'standard')}
                           className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
                         >
                           <Play className="w-3 h-3 fill-current" />
                           <span>再生</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onPlayDraft(draft.id, 'cinema')}
+                          title="シネマモードで再生 (?mode=cinema)"
+                          className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
+                        >
+                          <Film className="w-3 h-3" />
+                          <span>シネマ</span>
                         </button>
                         <button
                           type="button"
