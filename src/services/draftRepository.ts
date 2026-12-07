@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { DocumentRecord, EditorDraft, ScenarioConfig } from '../types';
+import { DocumentRecord, EditorDraft, RecordStatus, ScenarioConfig } from '../types';
 import { parseBlogContent } from '../utils/parser';
 
 export const POSTGREST_BASE_URL = 'https://micchy.synology.me:9945';
@@ -122,6 +122,19 @@ export function buildStarterScript(asset: ScenarioConfig, title?: string): strin
   return lines.join('\n');
 }
 
+function normalizeRecordStatus(value: unknown): RecordStatus {
+  if (
+    value === 'none' ||
+    value === 'queued' ||
+    value === 'recording' ||
+    value === 'done' ||
+    value === 'failed'
+  ) {
+    return value;
+  }
+  return 'none';
+}
+
 function mapDocumentToDraft(
   doc: DocumentRecord,
   scenarios: Record<string, ScenarioConfig>,
@@ -136,6 +149,11 @@ function mapDocumentToDraft(
     createdAt: doc.created_at,
     updatedAt: doc.updated_at,
     archived: Boolean(doc.archived),
+    recordStatus: normalizeRecordStatus(doc.record_status),
+    recordFile: typeof doc.record_file === 'string' && doc.record_file.trim() ? doc.record_file : null,
+    recordError:
+      typeof doc.record_error === 'string' && doc.record_error.trim() ? doc.record_error : null,
+    recordedAt: typeof doc.recorded_at === 'string' && doc.recorded_at.trim() ? doc.recorded_at : null,
   };
 }
 
@@ -314,6 +332,58 @@ class PostgrestDraftRepository {
     }
 
     return archived;
+  }
+
+  async queueRecording(id: string): Promise<{
+    recordStatus: RecordStatus;
+    recordError: string | null;
+    updatedAt: string;
+  }> {
+    const encodedId = assertValidDocumentId(id);
+    const updatedAt = new Date().toISOString();
+
+    const res = await postgrestFetch(`/documents?id=eq.${encodedId}`, {
+      method: 'PATCH',
+      extraHeaders: {
+        Prefer: 'return=representation',
+      },
+      body: {
+        record_status: 'queued',
+        record_error: null,
+        updated_at: updatedAt,
+      },
+    });
+
+    if (res.status === 204) {
+      return {
+        recordStatus: 'queued',
+        recordError: null,
+        updatedAt,
+      };
+    }
+
+    try {
+      const data = (await res.json()) as DocumentRecord | DocumentRecord[];
+      const row = Array.isArray(data) ? data[0] : data;
+      if (row && row.id) {
+        return {
+          recordStatus: normalizeRecordStatus(row.record_status ?? 'queued'),
+          recordError:
+            typeof row.record_error === 'string' && row.record_error.trim()
+              ? row.record_error
+              : null,
+          updatedAt: row.updated_at || updatedAt,
+        };
+      }
+    } catch {
+      // Empty response body is fine for PATCH
+    }
+
+    return {
+      recordStatus: 'queued',
+      recordError: null,
+      updatedAt,
+    };
   }
 
   async remove(id: string): Promise<void> {

@@ -11,6 +11,11 @@ import { buildPlayFromHereScript } from '../utils/scriptLines';
 import InsertionPalette, { InsertMode } from './InsertionPalette';
 import ChatScriptComposer from './ChatScriptComposer';
 import {
+  RecordQueueButton,
+  RecordStatusBadge,
+  RecordStatusDetail,
+} from './RecordStatusControls';
+import {
   AlertCircle,
   Check,
   Copy,
@@ -36,9 +41,12 @@ interface ScriptEditorWorkspaceProps {
   saveStatus: SaveStatus;
   lastSavedAt: string | null;
   saveError: string | null;
+  isQueueingRecord: boolean;
+  recordQueueError: string | null;
   onUpdateDraft: (patch: Partial<Pick<EditorDraft, 'title' | 'assetId' | 'content'>>) => void;
   onManualSave: () => void;
   onOpenPreview: (override?: PreviewOverride, mode?: PlayerPlaybackMode) => void;
+  onQueueRecording: () => void;
 }
 
 function formatTime(iso: string | null): string {
@@ -61,9 +69,12 @@ export default function ScriptEditorWorkspace({
   saveStatus,
   lastSavedAt,
   saveError,
+  isQueueingRecord,
+  recordQueueError,
   onUpdateDraft,
   onManualSave,
   onOpenPreview,
+  onQueueRecording,
 }: ScriptEditorWorkspaceProps) {
   // Default to LINE-style chat composer on smartphones/tablets, 2-column text editor on desktop
   const [editorMode, setEditorMode] = useState<EditorInputMode>(() =>
@@ -279,6 +290,29 @@ export default function ScriptEditorWorkspace({
           </div>
         </div>
 
+        {/* Recording Status & Reservation Bar (Chat Mode) */}
+        <div className="px-3 sm:px-6 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap">録画状態</span>
+            <RecordStatusBadge status={draft.recordStatus} compact />
+            <RecordStatusDetail
+              status={draft.recordStatus}
+              recordFile={draft.recordFile}
+              recordError={draft.recordError}
+              inline
+            />
+            {recordQueueError && (
+              <span className="text-[11px] text-red-700">{recordQueueError}</span>
+            )}
+          </div>
+          <RecordQueueButton
+            status={draft.recordStatus}
+            isQueueing={isQueueingRecord}
+            onClick={onQueueRecording}
+            size="sm"
+          />
+        </div>
+
         <ChatScriptComposer
           draft={draft}
           scenarios={scenarios}
@@ -383,7 +417,28 @@ export default function ScriptEditorWorkspace({
               <Film className="w-3.5 h-3.5" />
               <span>シネマ再生</span>
             </button>
+
+            <RecordQueueButton
+              status={draft.recordStatus}
+              isQueueing={isQueueingRecord}
+              onClick={onQueueRecording}
+              size="md"
+            />
           </div>
+        </div>
+
+        {/* Recording Status Bar (Text Mode) */}
+        <div className="px-4 sm:px-6 py-2 bg-slate-50/90 border-b border-slate-200 flex flex-wrap items-center gap-2 text-xs shrink-0">
+          <span className="text-slate-500 font-medium whitespace-nowrap">録画状態:</span>
+          <RecordStatusBadge status={draft.recordStatus} compact />
+          <RecordStatusDetail
+            status={draft.recordStatus}
+            recordFile={draft.recordFile}
+            recordError={draft.recordError}
+          />
+          {recordQueueError && (
+            <span className="text-xs text-red-700">{recordQueueError}</span>
+          )}
         </div>
 
         {/* Helpful Diagnostic Banner when scenario tags are missing */}

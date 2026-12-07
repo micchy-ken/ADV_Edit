@@ -108,6 +108,8 @@ export default function App() {
   const [isLoadingDrafts, setIsLoadingDrafts] = useState<boolean>(false);
   const [isCreatingDraft, setIsCreatingDraft] = useState<boolean>(false);
   const [draftsError, setDraftsError] = useState<string | null>(null);
+  const [queueingRecordIds, setQueueingRecordIds] = useState<Set<string>>(() => new Set());
+  const [recordQueueError, setRecordQueueError] = useState<string | null>(null);
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
   const [view, setView] = useState<AppView>('list');
   const [previewSession, setPreviewSession] = useState<PreviewSession | null>(null);
@@ -398,6 +400,7 @@ export default function App() {
     setActiveDraftId(draftId);
     setSaveStatus('idle');
     setSaveError(null);
+    setRecordQueueError(null);
     setView('editor');
   };
 
@@ -457,6 +460,60 @@ export default function App() {
         );
       }
       return false;
+    }
+  };
+
+  const handleQueueRecording = async (draftId: string) => {
+    const target = drafts.find((d) => d.id === draftId);
+    if (!target) return;
+    if (target.recordStatus === 'queued' || target.recordStatus === 'recording') return;
+    if (queueingRecordIds.has(draftId)) return;
+
+    setDraftsError(null);
+    setRecordQueueError(null);
+    setQueueingRecordIds((prev) => {
+      const next = new Set(prev);
+      next.add(draftId);
+      return next;
+    });
+
+    try {
+      // Ensure any pending unsaved text edits for this document are saved first
+      if (pendingSaveRef.current?.id === draftId) {
+        await flushPendingSave();
+      }
+
+      const result = await draftRepository.queueRecording(draftId);
+      setDrafts((prev) =>
+        prev
+          .map((d) =>
+            d.id === draftId
+              ? {
+                  ...d,
+                  recordStatus: result.recordStatus,
+                  recordError: result.recordError,
+                  updatedAt: result.updatedAt,
+                }
+              : d
+          )
+          .sort(
+            (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+          )
+      );
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        const msg = err instanceof Error ? err.message : '録画予約に失敗しました。';
+        setDraftsError(msg);
+        setRecordQueueError(msg);
+      }
+    } finally {
+      setQueueingRecordIds((prev) => {
+        const next = new Set(prev);
+        next.delete(draftId);
+        return next;
+      });
     }
   };
 
@@ -826,9 +883,12 @@ export default function App() {
             saveStatus={saveStatus}
             lastSavedAt={lastSavedAt}
             saveError={saveError}
+            isQueueingRecord={queueingRecordIds.has(activeDraft.id)}
+            recordQueueError={recordQueueError}
             onUpdateDraft={handleUpdateActiveDraft}
             onManualSave={flushPendingSave}
             onOpenPreview={handleOpenPreview}
+            onQueueRecording={() => handleQueueRecording(activeDraft.id)}
           />
         ) : (
           <ScenarioListView
@@ -836,8 +896,10 @@ export default function App() {
             activeDraftId={activeDraftId}
             isLoadingDrafts={isLoadingDrafts}
             draftsError={draftsError}
+            queueingRecordIds={queueingRecordIds}
             onPlayDraft={handlePlayDraft}
             onOpenDraft={handleOpenDraft}
+            onQueueRecording={handleQueueRecording}
             onToggleArchive={handleToggleArchiveDraft}
             onDeleteDraft={handleDeleteDraft}
             onRefreshDrafts={() => loadDocuments()}

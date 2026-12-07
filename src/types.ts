@@ -64,6 +64,8 @@ export interface BlogItem {
   category: string;
 }
 
+export type RecordStatus = 'none' | 'queued' | 'recording' | 'done' | 'failed';
+
 /**
  * Raw row schema returned by PostgREST `documents` table.
  */
@@ -74,6 +76,10 @@ export interface DocumentRecord {
   created_at: string;
   updated_at: string;
   archived?: boolean | null;
+  record_status?: RecordStatus | string | null;
+  record_file?: string | null;
+  record_error?: string | null;
+  recorded_at?: string | null;
 }
 
 /**
@@ -87,6 +93,10 @@ export interface EditorDraft {
   createdAt: string;
   updatedAt: string;
   archived: boolean;
+  recordStatus: RecordStatus;
+  recordFile: string | null;
+  recordError: string | null;
+  recordedAt: string | null;
 }
 
 export type SaveStatus = 'idle' | 'unsaved' | 'saving' | 'saved' | 'error';
