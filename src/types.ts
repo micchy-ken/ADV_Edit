@@ -56,14 +56,6 @@ export interface ParsedScenario {
   nextScenarioUrl?: string;
 }
 
-export interface BlogItem {
-  id: string;
-  title: string;
-  content: string;
-  description: string;
-  category: string;
-}
-
 export type RecordStatus = 'none' | 'queued' | 'recording' | 'done' | 'failed';
 
 /**

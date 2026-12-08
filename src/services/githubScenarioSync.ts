@@ -6,7 +6,7 @@
 import { CharacterConfig, ItemConfig, ScenarioConfig } from '../types';
 import { DEFAULT_SCENARIOS } from '../data/scenarios';
 
-export type PlayerTargetId = 'towaz-pfs' | 'micchy-ken';
+export type PlayerTargetId = 'towaz-pfs' | 'micchy-ken' | 'towaz-pfs-visunov';
 
 export interface PlayerTargetConfig {
   id: PlayerTargetId;
@@ -21,7 +21,7 @@ export interface PlayerTargetConfig {
 export const PLAYER_TARGETS: Record<PlayerTargetId, PlayerTargetConfig> = {
   'towaz-pfs': {
     id: 'towaz-pfs',
-    label: 'towaz-pfs',
+    label: 'towaz-pfs (Adv_Player)',
     githubOwner: 'towaz-pfs',
     githubRepo: 'Adv_Player',
     playerUrl: 'https://towaz-pfs.github.io/Adv_Player/',
@@ -30,25 +30,35 @@ export const PLAYER_TARGETS: Record<PlayerTargetId, PlayerTargetConfig> = {
   },
   'micchy-ken': {
     id: 'micchy-ken',
-    label: 'micchy-ken',
+    label: 'micchy-ken (Adv_Player)',
     githubOwner: 'micchy-ken',
     githubRepo: 'Adv_Player',
     playerUrl: 'https://micchy-ken.github.io/Adv_Player/',
     playerOrigin: 'https://micchy-ken.github.io',
     displayHost: 'micchy-ken.github.io/Adv_Player',
   },
+  'towaz-pfs-visunov': {
+    id: 'towaz-pfs-visunov',
+    label: 'towaz-pfs (VisuNov)',
+    githubOwner: 'towaz-pfs',
+    githubRepo: 'VisuNov',
+    playerUrl: 'https://towaz-pfs.github.io/VisuNov/',
+    playerOrigin: 'https://towaz-pfs.github.io',
+    displayHost: 'towaz-pfs.github.io/VisuNov',
+  },
 };
 
 export const PLAYER_TARGET_LIST: PlayerTargetConfig[] = [
   PLAYER_TARGETS['towaz-pfs'],
   PLAYER_TARGETS['micchy-ken'],
+  PLAYER_TARGETS['towaz-pfs-visunov'],
 ];
 
 export const DEFAULT_PLAYER_TARGET_ID: PlayerTargetId = 'towaz-pfs';
 export const PLAYER_TARGET_STORAGE_KEY = 'adv_editor_player_target';
 
 export function isValidPlayerTargetId(value: string | null): value is PlayerTargetId {
-  return value === 'towaz-pfs' || value === 'micchy-ken';
+  return value === 'towaz-pfs' || value === 'micchy-ken' || value === 'towaz-pfs-visunov';
 }
 
 export function getStoredPlayerTargetId(): PlayerTargetId {
@@ -527,7 +537,7 @@ export async function syncScenariosFromGitHub(
   // 2. Fallback via local Express server endpoint (if running full-stack server)
   try {
     const res = await fetch(
-      `/api/github-scenarios?owner=${encodeURIComponent(target.githubOwner)}&t=${cacheBuster}`,
+      `/api/github-scenarios?owner=${encodeURIComponent(target.githubOwner)}&repo=${encodeURIComponent(target.githubRepo)}&t=${cacheBuster}`,
       { cache: 'no-store' }
     );
     if (res.ok) {
