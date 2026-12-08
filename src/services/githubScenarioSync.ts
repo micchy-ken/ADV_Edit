@@ -86,7 +86,7 @@ export function getPlayerTargetConfig(targetId: PlayerTargetId): PlayerTargetCon
 }
 
 export function getCacheKeyForTarget(targetId: PlayerTargetId): string {
-  return `adv-editor-github-scenarios-cache-${targetId}-v1`;
+  return `adv-editor-github-scenarios-cache-${targetId}-v2`;
 }
 
 /**
@@ -139,6 +139,30 @@ function resolveRepoAssetUrl(
 
   const normalizedPath = baseParts.join('/');
   return `https://raw.githubusercontent.com/${target.githubOwner}/${target.githubRepo}/${branch}/${normalizedPath}`;
+}
+
+/**
+ * Resolve a direct string URL inside `scenarios.ts` (e.g. `./assets/images/...` in public/)
+ * against the selected player's deployed base URL (`target.playerUrl`).
+ */
+function resolveScenarioAssetUrl(rawUrl: string, target: PlayerTargetConfig): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  if (/^(https?:\/\/|data:|blob:|#)/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('//')) {
+    return `https:${trimmed}`;
+  }
+  const baseUrl = target.playerUrl.endsWith('/')
+    ? target.playerUrl
+    : `${target.playerUrl}/`;
+  const relativePath = trimmed.replace(/^(\.\/|\/)+/, '');
+  try {
+    return new URL(relativePath, baseUrl).toString();
+  } catch {
+    return `${baseUrl}${relativePath}`;
+  }
 }
 
 /**
@@ -424,7 +448,10 @@ export function parseScenariosTypeScript(
         characters[charKey] = {
           key: typeof c.key === 'string' ? c.key : charKey,
           displayName: typeof c.displayName === 'string' ? c.displayName : charKey,
-          avatarUrl: typeof c.avatarUrl === 'string' ? c.avatarUrl : '',
+          avatarUrl:
+            typeof c.avatarUrl === 'string'
+              ? resolveScenarioAssetUrl(c.avatarUrl, target)
+              : '',
           color: typeof c.color === 'string' ? c.color : '#475569',
           position: pos,
         };
@@ -437,7 +464,7 @@ export function parseScenariosTypeScript(
         entry.scenes as Record<string, unknown>
       )) {
         if (typeof sceneVal === 'string') {
-          scenes[sceneKey] = sceneVal;
+          scenes[sceneKey] = resolveScenarioAssetUrl(sceneVal, target);
         }
       }
     }
@@ -451,7 +478,10 @@ export function parseScenariosTypeScript(
         parsedItems[itemKey] = {
           key: typeof it.key === 'string' ? it.key : itemKey,
           name: typeof it.name === 'string' ? it.name : itemKey,
-          imageUrl: typeof it.imageUrl === 'string' ? it.imageUrl : '',
+          imageUrl:
+            typeof it.imageUrl === 'string'
+              ? resolveScenarioAssetUrl(it.imageUrl, target)
+              : '',
         };
       }
       if (Object.keys(parsedItems).length > 0) {
