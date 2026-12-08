@@ -533,6 +533,22 @@ function saveCachedScenarios(
   }
 }
 
+const SYNC_FETCH_TIMEOUT_MS = 10000;
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs: number = SYNC_FETCH_TIMEOUT_MS
+): Promise<Response> {
+  const controller = new AbortController();
+  const timerId = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    window.clearTimeout(timerId);
+  }
+}
+
 /**
  * Fetch and parse the latest scenarios.ts directly from public GitHub repo
  * (with server proxy fallback and local cache/bundled fallback).
@@ -549,7 +565,7 @@ export async function syncScenariosFromGitHub(
   for (const branch of branches) {
     const url = `https://raw.githubusercontent.com/${target.githubOwner}/${target.githubRepo}/${branch}/src/data/scenarios.ts?t=${cacheBuster}`;
     try {
-      const res = await fetch(url, { cache: 'no-store' });
+      const res = await fetchWithTimeout(url, { cache: 'no-store' });
       if (!res.ok) {
         lastError = `GitHub (${target.githubOwner}/${branch}) HTTP ${res.status}`;
         continue;
@@ -566,7 +582,7 @@ export async function syncScenariosFromGitHub(
 
   // 2. Fallback via local Express server endpoint (if running full-stack server)
   try {
-    const res = await fetch(
+    const res = await fetchWithTimeout(
       `/api/github-scenarios?owner=${encodeURIComponent(target.githubOwner)}&repo=${encodeURIComponent(target.githubRepo)}&t=${cacheBuster}`,
       { cache: 'no-store' }
     );

@@ -26,6 +26,7 @@ async function startServer() {
       try {
         const response = await fetch(rawUrl, {
           headers: { "Cache-Control": "no-cache" },
+          signal: AbortSignal.timeout(10000),
         });
         if (response.ok) {
           const sourceCode = await response.text();

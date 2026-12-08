@@ -3,15 +3,20 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ScenarioConfig } from '../types';
 import type { PlayerTargetConfig } from '../services/githubScenarioSync';
+import {
+  formatCrossAssetToken,
+  parseCrossAssetToken,
+  resolveCharacterWithSource,
+} from '../utils/scriptLines';
 import SafeImage from './SafeImage';
 import {
   SharedSceneInsertPanel,
   SharedStructureEffectsPanel,
 } from './SharedInsertPanels';
-import { Check, Users } from 'lucide-react';
+import { Check, Users, X } from 'lucide-react';
 
 export type InsertMode = 'line' | 'inline' | 'title-block';
 
@@ -36,17 +41,26 @@ export default function InsertionPalette({
 }: InsertionPaletteProps) {
   const [activeTab, setActiveTab] = useState<PaletteTab>('characters');
   const [selectedCast, setSelectedCast] = useState<string[]>([]);
-  const [crossAssetId, setCrossAssetId] = useState<string>('');
+  const [browseCharAssetId, setBrowseCharAssetId] = useState<string>(activeAssetId);
 
   const assetIds = useMemo(() => Object.keys(scenarios), [scenarios]);
   const activeAsset = scenarios[activeAssetId] || scenarios[assetIds[0]];
 
-  const characters = useMemo(
-    () => (activeAsset ? Object.values(activeAsset.characters) : []),
-    [activeAsset]
+  useEffect(() => {
+    if (activeAsset) {
+      setBrowseCharAssetId(activeAsset.id);
+    }
+  }, [activeAsset?.id]);
+
+  const browseCharAsset = scenarios[browseCharAssetId] || activeAsset;
+  const isBrowsingGuestChars = Boolean(
+    activeAsset && browseCharAsset && browseCharAsset.id !== activeAsset.id
   );
 
-  const crossAsset = crossAssetId ? scenarios[crossAssetId] : undefined;
+  const displayedCharacters = useMemo(
+    () => (browseCharAsset ? Object.values(browseCharAsset.characters) : []),
+    [browseCharAsset]
+  );
 
   const toggleCastMember = (memberToken: string) => {
     setSelectedCast((prev) => {
@@ -67,7 +81,9 @@ export default function InsertionPalette({
 
   const handleInsertSimultaneousDialogue = () => {
     if (selectedCast.length === 0) return;
-    onInsert(`${selectedCast.join('、')}: `, { mode: 'line' });
+    // Dialogue speaker lines do not need cross-asset parentheses
+    const bareNames = selectedCast.map((token) => parseCrossAssetToken(token).name);
+    onInsert(`${bareNames.join('、')}: `, { mode: 'line' });
   };
 
   if (!activeAsset) {
@@ -172,12 +188,40 @@ export default function InsertionPalette({
               </div>
 
               {selectedCast.length > 0 ? (
-                <p className="text-xs text-slate-700 font-mono truncate">
-                  {selectedCast.join('、')}
-                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {selectedCast.map((token) => {
+                    const resolved = resolveCharacterWithSource(token, activeAsset.id, scenarios);
+                    const parsed = parseCrossAssetToken(token);
+                    const label = resolved?.char.displayName || parsed.name;
+                    const guestAsset = resolved?.isGuest ? resolved.sourceAssetId : parsed.assetId;
+                    return (
+                      <button
+                        key={token}
+                        type="button"
+                        onClick={() => toggleCastMember(token)}
+                        title={`${token} を選択解除`}
+                        className="inline-flex items-center gap-1 pl-1 pr-1.5 py-0.5 text-[11px] font-medium bg-white border border-teal-300 text-slate-800 rounded-full hover:border-red-300 hover:bg-red-50/50 transition-colors cursor-pointer"
+                      >
+                        <span className="w-4 h-4 rounded-full overflow-hidden bg-slate-100 shrink-0">
+                          <SafeImage
+                            src={resolved?.char.avatarUrl}
+                            alt={label}
+                            fallbackLabel={label}
+                            fallbackColor={resolved?.char.color}
+                            className="w-full h-full object-cover object-top"
+                          />
+                        </span>
+                        <span className="truncate max-w-[140px]">
+                          {guestAsset ? `（${guestAsset}）${label}` : label}
+                        </span>
+                        <X className="w-3 h-3 text-slate-400 shrink-0" />
+                      </button>
+                    );
+                  })}
+                </div>
               ) : (
                 <p className="text-xs text-slate-500">
-                  下のチェックで選ぶと【登場人物】や同時発話をまとめて挿入できます
+                  下のチェックで選ぶと【登場人物】（ゲスト混在可）や同時発話をまとめて挿入できます
                 </p>
               )}
 
@@ -210,25 +254,70 @@ export default function InsertionPalette({
               </div>
             </div>
 
-            {/* Active Asset Character List */}
+            {/* Reference Asset Switcher (Current Asset or Guest Asset) */}
+            {assetIds.length > 1 && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="palette-char-browse-asset"
+                    className="text-xs font-semibold text-slate-700"
+                  >
+                    表示するアセット
+                  </label>
+                  {isBrowsingGuestChars && (
+                    <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 rounded">
+                      ゲスト出演（（{browseCharAsset.id}）自動付与）
+                    </span>
+                  )}
+                </div>
+                <select
+                  id="palette-char-browse-asset"
+                  value={browseCharAsset.id}
+                  onChange={(e) => setBrowseCharAssetId(e.target.value)}
+                  className="w-full px-3 py-2 text-xs font-medium text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:border-teal-700 cursor-pointer"
+                >
+                  <option value={activeAsset.id}>
+                    {activeAsset.id}（現在のアセット · {Object.keys(activeAsset.characters).length}人）
+                  </option>
+                  {assetIds
+                    .filter((id) => id !== activeAsset.id)
+                    .map((id) => (
+                      <option key={id} value={id}>
+                        {id}（ゲスト · {Object.keys(scenarios[id].characters).length}人）
+                      </option>
+                    ))}
+                </select>
+              </div>
+            )}
+
+            {/* Character List (Active or Guest Asset) */}
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs text-slate-500">
-                <span>クリックで「役名: 」をカーソル位置へ挿入</span>
+                <span>
+                  {isBrowsingGuestChars
+                    ? 'チェックでゲスト登場人物に追加 / クリックで「役名: 」挿入'
+                    : 'クリックで「役名: 」をカーソル位置へ挿入'}
+                </span>
                 <button
                   type="button"
                   onClick={() => onInsert('', { mode: 'line' })}
-                  className="text-slate-600 hover:text-slate-900 hover:underline cursor-pointer whitespace-nowrap"
+                  className="text-slate-600 hover:text-slate-900 hover:underline cursor-pointer whitespace-nowrap ml-2 shrink-0"
                 >
                   ナレーション改行
                 </button>
               </div>
 
               <div className="grid grid-cols-1 gap-2">
-                {characters.map((char) => {
-                  const isChecked = selectedCast.includes(char.key);
+                {displayedCharacters.map((char) => {
+                  const castToken = formatCrossAssetToken(
+                    browseCharAsset.id,
+                    char.key,
+                    activeAsset.id
+                  );
+                  const isChecked = selectedCast.includes(castToken);
                   return (
                     <div
-                      key={char.key}
+                      key={`${browseCharAsset.id}-${char.key}`}
                       className={`flex items-center gap-2.5 p-2 rounded-lg border transition-colors ${
                         isChecked
                           ? 'border-teal-700 bg-teal-50/40'
@@ -238,8 +327,9 @@ export default function InsertionPalette({
                       {/* Cast Toggle Checkbox */}
                       <button
                         type="button"
-                        onClick={() => toggleCastMember(char.key)}
-                        aria-label={`${char.displayName || char.key} を登場人物に選択`}
+                        onClick={() => toggleCastMember(castToken)}
+                        aria-label={`${castToken} を登場人物に選択`}
+                        title={`【登場人物】に「${castToken}」を追加`}
                         className={`w-5 h-5 rounded border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
                           isChecked
                             ? 'bg-teal-700 border-teal-700 text-white'
@@ -249,7 +339,7 @@ export default function InsertionPalette({
                         {isChecked && <Check className="w-3.5 h-3.5" />}
                       </button>
 
-                      {/* Main Character Insert Button */}
+                      {/* Main Character Insert Button (always bare `役名: ` without parentheses) */}
                       <button
                         type="button"
                         onClick={() => onInsert(`${char.key}: `, { mode: 'line' })}
@@ -274,9 +364,16 @@ export default function InsertionPalette({
                             <span className="text-sm font-semibold text-slate-900 truncate">
                               {char.displayName || char.key}
                             </span>
+                            {isBrowsingGuestChars && (
+                              <span className="px-1.5 py-0.5 text-[10px] font-medium bg-amber-50 text-amber-800 border border-amber-200 rounded shrink-0">
+                                {browseCharAsset.id}
+                              </span>
+                            )}
                           </div>
                           <div className="text-xs text-slate-500 font-mono truncate">
-                            {char.key}:
+                            {isBrowsingGuestChars
+                              ? `登場人物: ${castToken} / セリフ: ${char.key}:`
+                              : `${char.key}:`}
                           </div>
                         </div>
                       </button>
@@ -285,87 +382,19 @@ export default function InsertionPalette({
                 })}
               </div>
             </div>
-
-            {/* Cross-Asset Guest Character Insertion */}
-            <div className="pt-4 border-t border-slate-200 space-y-2.5">
-              <label htmlFor="cross-asset-select" className="block text-xs font-semibold text-slate-700">
-                別アセットのキャラをゲスト出演させる
-              </label>
-              <select
-                id="cross-asset-select"
-                value={crossAssetId}
-                onChange={(e) => setCrossAssetId(e.target.value)}
-                className="w-full px-3 py-2 text-xs text-slate-800 bg-slate-50 border border-slate-200 rounded-lg cursor-pointer"
-              >
-                <option value="">別アセットを選択...</option>
-                {assetIds
-                  .filter((id) => id !== activeAsset.id)
-                  .map((id) => (
-                    <option key={id} value={id}>
-                      {id}
-                    </option>
-                  ))}
-              </select>
-
-              {crossAsset && (
-                <div className="grid grid-cols-2 gap-2">
-                  {Object.values(crossAsset.characters).map((guest) => {
-                    const token = `（${crossAsset.id}）${guest.key}`;
-                    const isChecked = selectedCast.includes(token);
-                    return (
-                      <div
-                        key={guest.key}
-                        className="flex items-center gap-1.5 p-1.5 rounded-lg border border-slate-200 bg-slate-50/70"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => toggleCastMember(token)}
-                          title="【登場人物】リストに追加"
-                          className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 cursor-pointer ${
-                            isChecked
-                              ? 'bg-teal-700 border-teal-700 text-white'
-                              : 'border-slate-300 bg-white'
-                          }`}
-                        >
-                          {isChecked && <Check className="w-3 h-3" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onInsert(`${guest.key}: `, { mode: 'line' })}
-                          className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
-                          title={`「${guest.key}: 」を挿入（先に登場人物へ ${token} を追加すると立ち絵が出ます）`}
-                        >
-                          <div className="w-7 h-7 rounded overflow-hidden shrink-0 bg-slate-200">
-                            <SafeImage
-                              src={guest.avatarUrl}
-                              alt={guest.displayName}
-                              fallbackLabel={guest.displayName}
-                              fallbackColor={guest.color}
-                              className="w-full h-full object-cover object-top"
-                            />
-                          </div>
-                          <span className="text-xs font-medium text-slate-800 truncate">
-                            {guest.displayName}
-                          </span>
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
           </>
         )}
 
-        {/* TAB 2: SCENES (Shared with Chat Mode) */}
+        {/* TAB 2: SCENES (Shared with Chat Mode, supports guest backgrounds) */}
         {activeTab === 'scenes' && (
           <SharedSceneInsertPanel
+            scenarios={scenarios}
             activeAsset={activeAsset}
             onInsertScene={(snippet) => onInsert(snippet, { mode: 'line' })}
           />
         )}
 
-        {/* TAB 3: STRUCTURE & EFFECTS (Shared with Chat Mode) */}
+        {/* TAB 3: STRUCTURE & EFFECTS (Shared with Chat Mode, supports guest spotlight) */}
         {activeTab === 'structure' && (
           <SharedStructureEffectsPanel
             scenarios={scenarios}

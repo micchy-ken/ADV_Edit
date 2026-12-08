@@ -283,6 +283,128 @@ export function parseScriptBlocks(
   return blocks;
 }
 
+export interface ParsedCrossAssetToken {
+  assetId: string | null;
+  name: string;
+}
+
+/**
+ * Parse a cross-asset guest reference such as `（ファンタジー）姫` or `(ファンタジー)標準`.
+ */
+export function parseCrossAssetToken(raw: string): ParsedCrossAssetToken {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^[（\(]([^）\)]+)[）\)]\s*(.+)$/);
+  if (match) {
+    return {
+      assetId: match[1].trim() || null,
+      name: match[2].trim(),
+    };
+  }
+  return {
+    assetId: null,
+    name: trimmed,
+  };
+}
+
+/**
+ * Format a cast or scene token with `（アセット名）` only when referencing a different asset.
+ */
+export function formatCrossAssetToken(
+  sourceAssetId: string,
+  name: string,
+  activeAssetId: string
+): string {
+  const cleanName = name.trim();
+  if (!sourceAssetId || sourceAssetId === activeAssetId) {
+    return cleanName;
+  }
+  return `（${sourceAssetId}）${cleanName}`;
+}
+
+/**
+ * Resolve a scene thumbnail URL, supporting cross-asset guest notation like `（ファンタジー）標準`.
+ */
+export function resolveSceneImageUrl(
+  sceneName: string | undefined,
+  contextAssetId: string,
+  scenarios: Record<string, ScenarioConfig>
+): string | undefined {
+  if (!sceneName) return undefined;
+  const { assetId, name } = parseCrossAssetToken(sceneName);
+  if (assetId) {
+    return scenarios[assetId]?.scenes?.[name];
+  }
+  return scenarios[contextAssetId]?.scenes?.[name];
+}
+
+export interface ResolvedCastMember {
+  char: CharacterConfig;
+  sourceAssetId: string;
+  isGuest: boolean;
+  /** Token written into 【登場人物】 (e.g. `姫` or `（ファンタジー）姫`) */
+  castToken: string;
+}
+
+/**
+ * Resolve a cast member token (regular or guest `（アセット名）役名`) along with its source asset.
+ */
+export function resolveCharacterWithSource(
+  rawToken: string | undefined,
+  contextAssetId: string,
+  scenarios: Record<string, ScenarioConfig>
+): ResolvedCastMember | null {
+  if (!rawToken) return null;
+  const { assetId, name } = parseCrossAssetToken(rawToken);
+  if (!name) return null;
+
+  const findInScenario = (sc: ScenarioConfig | undefined): CharacterConfig | null => {
+    if (!sc) return null;
+    return (
+      sc.characters[name] ||
+      Object.values(sc.characters).find((c) => c.displayName === name) ||
+      null
+    );
+  };
+
+  if (assetId) {
+    const targetScenario = scenarios[assetId];
+    const found = findInScenario(targetScenario);
+    if (found && targetScenario) {
+      return {
+        char: found,
+        sourceAssetId: targetScenario.id,
+        isGuest: targetScenario.id !== contextAssetId,
+        castToken: formatCrossAssetToken(targetScenario.id, found.key, contextAssetId),
+      };
+    }
+  }
+
+  const ctxScenario = scenarios[contextAssetId];
+  const inContext = findInScenario(ctxScenario);
+  if (inContext && ctxScenario) {
+    return {
+      char: inContext,
+      sourceAssetId: ctxScenario.id,
+      isGuest: false,
+      castToken: inContext.key,
+    };
+  }
+
+  for (const sc of Object.values(scenarios)) {
+    const found = findInScenario(sc);
+    if (found) {
+      return {
+        char: found,
+        sourceAssetId: sc.id,
+        isGuest: sc.id !== contextAssetId,
+        castToken: formatCrossAssetToken(sc.id, found.key, contextAssetId),
+      };
+    }
+  }
+
+  return null;
+}
+
 /**
  * Resolve character config for avatar/color display across active asset and all scenarios.
  */
@@ -294,37 +416,7 @@ export function resolveCharacterForDisplay(
   if (!speakerRaw) return null;
   // Take first speaker when simultaneous speakers like "由香里、佐賀里"
   const firstSpeaker = speakerRaw.split(/[、,，・]/)[0].trim();
-
-  // Check cross-asset prefix `(アセット名)役名`
-  const prefixMatch = firstSpeaker.match(/^[（\(](.*?)[）\)](.+)$/);
-  if (prefixMatch) {
-    const targetAsset = scenarios[prefixMatch[1].trim()];
-    const name = prefixMatch[2].trim();
-    if (targetAsset) {
-      const found =
-        targetAsset.characters[name] ||
-        Object.values(targetAsset.characters).find((c) => c.displayName === name);
-      if (found) return found;
-    }
-  }
-
-  const cleanName = prefixMatch ? prefixMatch[2].trim() : firstSpeaker;
-  const ctx = scenarios[contextAssetId];
-  if (ctx) {
-    const found =
-      ctx.characters[cleanName] ||
-      Object.values(ctx.characters).find((c) => c.displayName === cleanName);
-    if (found) return found;
-  }
-
-  for (const sc of Object.values(scenarios)) {
-    const found =
-      sc.characters[cleanName] ||
-      Object.values(sc.characters).find((c) => c.displayName === cleanName);
-    if (found) return found;
-  }
-
-  return null;
+  return resolveCharacterWithSource(firstSpeaker, contextAssetId, scenarios)?.char ?? null;
 }
 
 /**

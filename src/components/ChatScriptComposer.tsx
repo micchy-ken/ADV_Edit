@@ -8,16 +8,22 @@ import { CharacterConfig, EditorDraft, SaveStatus, ScenarioConfig } from '../typ
 import type { PlayerTargetConfig } from '../services/githubScenarioSync';
 import {
   deleteScriptBlock,
+  formatCrossAssetToken,
   insertSnippetAtSlot,
+  parseCrossAssetToken,
   parseScriptBlocks,
   replaceScriptBlock,
   resolveCharacterForDisplay,
+  resolveCharacterWithSource,
+  ResolvedCastMember,
+  resolveSceneImageUrl,
   ScriptBlock,
   swapAdjacentBlocks,
 } from '../utils/scriptLines';
 import SafeImage from './SafeImage';
 import PasteAssignModal from './PasteAssignModal';
 import {
+  SharedCastSelector,
   SharedSceneInsertPanel,
   SharedStructureEffectsPanel,
   SOLID_COLOR_SCENES,
@@ -83,28 +89,26 @@ function formatTime(iso: string | null): string {
 
 function getRegisteredCastAt(
   allBlocks: ScriptBlock[],
-  assetChars: CharacterConfig[],
+  scenarios: Record<string, ScenarioConfig>,
+  defaultAssetId: string,
   upToIndex: number
-): CharacterConfig[] {
+): ResolvedCastMember[] {
   const maxIdx = Math.min(upToIndex, allBlocks.length - 1);
   for (let i = maxIdx; i >= 0; i--) {
     const b = allBlocks[i];
     if (b.kind === 'cast') {
       const seen = new Set<string>();
-      const matched: CharacterConfig[] = [];
+      const matched: ResolvedCastMember[] = [];
+      const ctxAssetId = b.contextAssetId || defaultAssetId;
       for (const rawName of b.characters || []) {
-        const cleanName = rawName.replace(/^[（(].*?[）)]\s*/, '').trim();
-        const found = assetChars.find(
-          (c) =>
-            c.key === rawName ||
-            c.displayName === rawName ||
-            c.key === cleanName ||
-            c.displayName === cleanName
-        );
-        if (found && !seen.has(found.key)) {
-          seen.add(found.key);
-          matched.push(found);
-          if (matched.length >= MAX_CAST_COUNT) break;
+        const resolved = resolveCharacterWithSource(rawName, ctxAssetId, scenarios);
+        if (resolved) {
+          const uid = `${resolved.sourceAssetId}::${resolved.char.key}`;
+          if (!seen.has(uid)) {
+            seen.add(uid);
+            matched.push(resolved);
+            if (matched.length >= MAX_CAST_COUNT) break;
+          }
         }
       }
       return matched;
@@ -179,15 +183,21 @@ export default function ChatScriptComposer({
   const isAtDefaultBottom = effectiveInsertSlot === defaultBottomSlot;
   const hasTrailingEnd = defaultBottomSlot < blocks.length;
 
-  // Characters currently registered in 【登場人物】 at the insertion bar's position
-  const activeCastCharacters = useMemo(
+  // Characters currently registered in 【登場人物】 at the insertion bar's position (regular + guests)
+  const activeCastMembers = useMemo(
     () =>
       getRegisteredCastAt(
         blocks,
-        assetCharacters,
+        scenarios,
+        draft.assetId,
         effectiveInsertSlot - 1
       ),
-    [blocks, assetCharacters, effectiveInsertSlot]
+    [blocks, scenarios, draft.assetId, effectiveInsertSlot]
+  );
+
+  const activeCastCharacters = useMemo<CharacterConfig[]>(
+    () => activeCastMembers.map((m) => m.char),
+    [activeCastMembers]
   );
 
   // Active speaker & Alternating mode (交互モード)
@@ -205,6 +215,7 @@ export default function ChatScriptComposer({
   const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
   const [editingSpeaker, setEditingSpeaker] = useState<string>('');
   const [editingText, setEditingText] = useState<string>('');
+  const [editingSceneAssetId, setEditingSceneAssetId] = useState<string>('');
   const [editingSceneKey, setEditingSceneKey] = useState<string>('');
   const [editingSceneTelop, setEditingSceneTelop] = useState<string>('');
   const [editingCastKeys, setEditingCastKeys] = useState<string[]>([]);
@@ -576,35 +587,42 @@ export default function ChatScriptComposer({
     if (block.kind === 'asset') return;
     setEditingBlockId(block.id);
     if (block.kind === 'dialogue') {
-      const castAtBlock = getRegisteredCastAt(blocks, assetCharacters, blockIdx);
-      setEditingSpeaker(block.speaker || castAtBlock[0]?.key || '');
+      const castAtBlock = getRegisteredCastAt(blocks, scenarios, draft.assetId, blockIdx);
+      setEditingSpeaker(block.speaker || castAtBlock[0]?.char.key || '');
       setEditingText(block.text || '');
     } else if (block.kind === 'title') {
       setEditingSpeaker('');
       setEditingText(block.text || '');
     } else if (block.kind === 'scene') {
-      const validSceneKeys = [
-        ...assetScenes.map(([k]) => k),
-        ...SOLID_COLOR_SCENES.map((bg) => bg.key),
-      ];
-      const matchedScene =
-        block.sceneName && validSceneKeys.includes(block.sceneName)
-          ? block.sceneName
-          : validSceneKeys[0] || '';
-      setEditingSceneKey(matchedScene);
+      const parsedScene = parseCrossAssetToken(block.sceneName || '');
+      const initialBrowseAssetId =
+        parsedScene.assetId && scenarios[parsedScene.assetId]
+          ? parsedScene.assetId
+          : activeAsset?.id || draft.assetId;
+      setEditingSceneAssetId(initialBrowseAssetId);
+      const validFallback =
+        assetScenes[0]?.[0] || SOLID_COLOR_SCENES[0].key;
+      setEditingSceneKey(block.sceneName || validFallback);
       setEditingSceneTelop(block.sceneTitle || '');
     } else if (block.kind === 'cast') {
-      const registeredCharKeys = new Set(assetCharacters.map((c) => c.key));
+      // Preserve both regular and cross-asset guest cast tokens (e.g. `（ファンタジー）姫`)
       const initialCast = (block.characters || [])
-        .filter((k) => registeredCharKeys.has(k))
+        .map((raw) => {
+          const resolved = resolveCharacterWithSource(
+            raw,
+            activeAsset?.id || draft.assetId,
+            scenarios
+          );
+          return resolved ? resolved.castToken : raw.trim();
+        })
+        .filter(Boolean)
         .slice(0, MAX_CAST_COUNT);
       setEditingCastKeys(initialCast);
     } else if (block.kind === 'spotlight') {
-      const allKeys = assetCharacters.map((c) => c.key);
+      const castAtBlock = getRegisteredCastAt(blocks, scenarios, draft.assetId, blockIdx);
+      const cleanCurrent = block.speaker ? parseCrossAssetToken(block.speaker).name : '';
       setEditingSpeaker(
-        block.speaker && allKeys.includes(block.speaker)
-          ? block.speaker
-          : block.speaker || allKeys[0] || ''
+        cleanCurrent || castAtBlock[0]?.char.key || assetCharacters[0]?.key || ''
       );
     } else {
       setEditingSpeaker('');
@@ -685,12 +703,20 @@ export default function ChatScriptComposer({
   const handleSheetInsertCast = () => {
     if (selectedCast.length === 0) return;
     appendSnippet(`【登場人物】${selectedCast.join('、')}`);
-    // Also set alternating pair to first 2 selected cast members!
-    if (selectedCast.length >= 2) {
-      setAlternatePair([selectedCast[0], selectedCast[1]]);
-      setSelectedSpeaker(selectedCast[0]);
-    } else if (selectedCast.length === 1) {
-      setSelectedSpeaker(selectedCast[0]);
+    // Set alternating pair & active speaker using bare character names (no parentheses in dialogue lines)
+    const bareSpeakerKeys = selectedCast.map((token) => {
+      const resolved = resolveCharacterWithSource(
+        token,
+        activeAsset?.id || draft.assetId,
+        scenarios
+      );
+      return resolved ? resolved.char.key : parseCrossAssetToken(token).name;
+    });
+    if (bareSpeakerKeys.length >= 2) {
+      setAlternatePair([bareSpeakerKeys[0], bareSpeakerKeys[1]]);
+      setSelectedSpeaker(bareSpeakerKeys[0]);
+    } else if (bareSpeakerKeys.length === 1) {
+      setSelectedSpeaker(bareSpeakerKeys[0]);
     }
     setSelectedCast([]);
     setIsSheetOpen(false);
@@ -698,7 +724,8 @@ export default function ChatScriptComposer({
 
   const activeSpeakerConfig =
     selectedSpeaker !== NARRATION_KEY
-      ? resolveCharacterForDisplay(selectedSpeaker, draft.assetId, scenarios)
+      ? activeCastMembers.find((m) => m.char.key === selectedSpeaker)?.char ??
+        resolveCharacterForDisplay(selectedSpeaker, draft.assetId, scenarios)
       : null;
 
   const partnerSpeaker =
@@ -863,8 +890,8 @@ export default function ChatScriptComposer({
               // --- Structural Divider Blocks (Title, Asset, Scene, Cast, Spotlight, Item, End, Continue) ---
               if (block.kind !== 'dialogue' && block.kind !== 'narration') {
                 const sceneThumb =
-                  block.kind === 'scene' && block.sceneName
-                    ? scenarios[block.contextAssetId]?.scenes?.[block.sceneName]
+                  block.kind === 'scene'
+                    ? resolveSceneImageUrl(block.sceneName, block.contextAssetId, scenarios)
                     : undefined;
 
                 return (
@@ -892,42 +919,82 @@ export default function ChatScriptComposer({
                       >
                         {block.kind === 'scene' ? (
                           <div className="space-y-2.5">
-                            <div className="text-xs font-semibold text-slate-700">
-                              登録シーンから選択
+                            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-700">
+                              <span>登録シーンから選択</span>
+                              {editingSceneKey && (
+                                <span className="font-mono text-[11px] text-teal-800 truncate">
+                                  {editingSceneKey}
+                                </span>
+                              )}
                             </div>
-                            <div className="grid grid-cols-2 gap-2">
-                              {assetScenes.map(([sceneKey, sceneUrl]) => {
-                                const isChosen = editingSceneKey === sceneKey;
-                                return (
-                                  <button
-                                    key={sceneKey}
-                                    type="button"
-                                    onClick={() => setEditingSceneKey(sceneKey)}
-                                    className={`text-left rounded-lg border overflow-hidden transition-colors cursor-pointer ${
-                                      isChosen
-                                        ? 'border-teal-700 ring-1 ring-teal-700 bg-teal-50/40'
-                                        : 'border-slate-200 bg-white hover:border-slate-300'
-                                    }`}
-                                  >
-                                    <div className="aspect-video bg-slate-900">
-                                      <SafeImage
-                                        src={sceneUrl}
-                                        alt={sceneKey}
-                                        className="w-full h-full object-cover"
-                                      />
-                                    </div>
-                                    <div className="px-2 py-1.5 flex items-center justify-between gap-1">
-                                      <span className="text-xs font-semibold text-slate-900 truncate">
-                                        {sceneKey}
-                                      </span>
-                                      {isChosen && (
-                                        <Check className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                                      )}
-                                    </div>
-                                  </button>
-                                );
-                              })}
-                            </div>
+                            {Object.keys(scenarios).length > 1 && activeAsset && (
+                              <select
+                                value={editingSceneAssetId || activeAsset.id}
+                                onChange={(e) => setEditingSceneAssetId(e.target.value)}
+                                aria-label="シーン編集の参照アセット"
+                                className="w-full px-2.5 py-1.5 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg text-slate-900 cursor-pointer"
+                              >
+                                <option value={activeAsset.id}>
+                                  {activeAsset.id}（現在のアセット）
+                                </option>
+                                {Object.keys(scenarios)
+                                  .filter((id) => id !== activeAsset.id)
+                                  .map((id) => (
+                                    <option key={id} value={id}>
+                                      {id}（ゲスト）
+                                    </option>
+                                  ))}
+                              </select>
+                            )}
+                            {(() => {
+                              const editBrowseAsset =
+                                scenarios[editingSceneAssetId] || activeAsset;
+                              const editScenes = editBrowseAsset
+                                ? Object.entries(editBrowseAsset.scenes || {})
+                                : [];
+                              return (
+                                <div className="grid grid-cols-2 gap-2">
+                                  {editScenes.map(([sceneKey, sceneUrl]) => {
+                                    const token = activeAsset
+                                      ? formatCrossAssetToken(
+                                          editBrowseAsset.id,
+                                          sceneKey,
+                                          activeAsset.id
+                                        )
+                                      : sceneKey;
+                                    const isChosen = editingSceneKey === token;
+                                    return (
+                                      <button
+                                        key={`${editBrowseAsset.id}-${sceneKey}`}
+                                        type="button"
+                                        onClick={() => setEditingSceneKey(token)}
+                                        className={`text-left rounded-lg border overflow-hidden transition-colors cursor-pointer ${
+                                          isChosen
+                                            ? 'border-teal-700 ring-1 ring-teal-700 bg-teal-50/40'
+                                            : 'border-slate-200 bg-white hover:border-slate-300'
+                                        }`}
+                                      >
+                                        <div className="aspect-video bg-slate-900">
+                                          <SafeImage
+                                            src={sceneUrl}
+                                            alt={sceneKey}
+                                            className="w-full h-full object-cover"
+                                          />
+                                        </div>
+                                        <div className="px-2 py-1.5 flex items-center justify-between gap-1">
+                                          <span className="text-xs font-semibold text-slate-900 truncate">
+                                            {sceneKey}
+                                          </span>
+                                          {isChosen && (
+                                            <Check className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                                          )}
+                                        </div>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              );
+                            })()}
                             <div className="grid grid-cols-2 gap-2">
                               {SOLID_COLOR_SCENES.map((bg) => {
                                 const isChosen = editingSceneKey === bg.key;
@@ -965,53 +1032,15 @@ export default function ChatScriptComposer({
                               className="w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-900"
                             />
                           </div>
-                        ) : block.kind === 'cast' ? (
-                          <div className="space-y-2.5">
-                            <div className="flex items-center justify-between text-xs text-slate-700">
-                              <span className="font-semibold">登録人物から選択（複数可・上限4人）</span>
-                              <span className="tabular-nums font-semibold text-teal-800">
-                                {editingCastKeys.length} / {MAX_CAST_COUNT}
-                              </span>
-                            </div>
-                            <div className="grid grid-cols-2 gap-2">
-                              {assetCharacters.map((char) => {
-                                const isChecked = editingCastKeys.includes(char.key);
-                                const isAtLimit =
-                                  !isChecked && editingCastKeys.length >= MAX_CAST_COUNT;
-                                return (
-                                  <button
-                                    key={char.key}
-                                    type="button"
-                                    disabled={isAtLimit}
-                                    onClick={() => toggleEditingCastMember(char.key)}
-                                    className={`flex items-center gap-2 p-2 rounded-lg border text-left transition-colors ${
-                                      isChecked
-                                        ? 'bg-teal-50 border-teal-700 cursor-pointer'
-                                        : isAtLimit
-                                          ? 'bg-slate-50 border-slate-200 opacity-45 cursor-not-allowed'
-                                          : 'bg-white border-slate-200 hover:bg-slate-50 cursor-pointer'
-                                    }`}
-                                  >
-                                    <div className="w-7 h-7 rounded-full overflow-hidden bg-slate-100 shrink-0">
-                                      <SafeImage
-                                        src={char.avatarUrl}
-                                        alt={char.displayName}
-                                        fallbackLabel={char.displayName}
-                                        fallbackColor={char.color}
-                                        className="w-full h-full object-cover object-top"
-                                      />
-                                    </div>
-                                    <span className="text-xs font-semibold text-slate-900 truncate flex-1">
-                                      {char.displayName || char.key}
-                                    </span>
-                                    {isChecked && (
-                                      <Check className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                                    )}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
+                        ) : block.kind === 'cast' && activeAsset ? (
+                          <SharedCastSelector
+                            scenarios={scenarios}
+                            activeAsset={activeAsset}
+                            selectedCast={editingCastKeys}
+                            maxCount={MAX_CAST_COUNT}
+                            compact
+                            onToggleMember={toggleEditingCastMember}
+                          />
                         ) : block.kind === 'spotlight' ? (
                           <div className="space-y-2">
                             <label className="block text-xs font-semibold text-slate-700">
@@ -1020,24 +1049,40 @@ export default function ChatScriptComposer({
                             {(() => {
                               const castAtBlock = getRegisteredCastAt(
                                 blocks,
-                                assetCharacters,
+                                scenarios,
+                                draft.assetId,
                                 idx
                               );
-                              const castKeySet = new Set(castAtBlock.map((c) => c.key));
-                              const sortedChars = [...assetCharacters].sort((a, b) => {
-                                const aOn = castKeySet.has(a.key) ? 1 : 0;
-                                const bOn = castKeySet.has(b.key) ? 1 : 0;
-                                return bOn - aOn;
-                              });
+                              const mergedList: ResolvedCastMember[] = [];
+                              const seen = new Set<string>();
+                              for (const m of castAtBlock) {
+                                const uid = `${m.sourceAssetId}::${m.char.key}`;
+                                if (!seen.has(uid)) {
+                                  seen.add(uid);
+                                  mergedList.push(m);
+                                }
+                              }
+                              for (const c of assetCharacters) {
+                                const uid = `${activeAsset?.id || draft.assetId}::${c.key}`;
+                                if (!seen.has(uid)) {
+                                  seen.add(uid);
+                                  mergedList.push({
+                                    char: c,
+                                    sourceAssetId: activeAsset?.id || draft.assetId,
+                                    isGuest: false,
+                                    castToken: c.key,
+                                  });
+                                }
+                              }
                               return (
                                 <div className="grid grid-cols-2 gap-2">
-                                  {sortedChars.map((c) => {
-                                    const isChosen = editingSpeaker === c.key;
+                                  {mergedList.map((m) => {
+                                    const isChosen = editingSpeaker === m.char.key;
                                     return (
                                       <button
-                                        key={c.key}
+                                        key={`${m.sourceAssetId}::${m.char.key}`}
                                         type="button"
-                                        onClick={() => setEditingSpeaker(c.key)}
+                                        onClick={() => setEditingSpeaker(m.char.key)}
                                         className={`flex items-center gap-2 p-2 rounded-lg border text-left transition-colors cursor-pointer ${
                                           isChosen
                                             ? 'bg-teal-50 border-teal-700'
@@ -1046,16 +1091,23 @@ export default function ChatScriptComposer({
                                       >
                                         <div className="w-7 h-7 rounded-full overflow-hidden bg-slate-100 shrink-0">
                                           <SafeImage
-                                            src={c.avatarUrl}
-                                            alt={c.displayName}
-                                            fallbackLabel={c.displayName}
-                                            fallbackColor={c.color}
+                                            src={m.char.avatarUrl}
+                                            alt={m.char.displayName}
+                                            fallbackLabel={m.char.displayName}
+                                            fallbackColor={m.char.color}
                                             className="w-full h-full object-cover object-top"
                                           />
                                         </div>
-                                        <span className="text-xs font-semibold text-slate-900 truncate flex-1">
-                                          {c.displayName || c.key}
-                                        </span>
+                                        <div className="min-w-0 flex-1">
+                                          <div className="text-xs font-semibold text-slate-900 truncate">
+                                            {m.char.displayName || m.char.key}
+                                          </div>
+                                          {m.isGuest && (
+                                            <div className="text-[10px] text-amber-700 truncate">
+                                              {m.sourceAssetId}
+                                            </div>
+                                          )}
+                                        </div>
                                         {isChosen && (
                                           <Check className="w-3.5 h-3.5 text-teal-700 shrink-0" />
                                         )}
@@ -1489,11 +1541,12 @@ export default function ChatScriptComposer({
                         {(() => {
                           const castAtBlock = getRegisteredCastAt(
                             blocks,
-                            assetCharacters,
+                            scenarios,
+                            draft.assetId,
                             idx
                           );
                           const speakerOptions =
-                            castAtBlock.length > 0 ? castAtBlock : activeCastCharacters;
+                            castAtBlock.length > 0 ? castAtBlock : activeCastMembers;
                           return (
                             <select
                               value={editingSpeaker}
@@ -1501,13 +1554,17 @@ export default function ChatScriptComposer({
                               aria-label="発言キャラクターを選択"
                               className="w-full px-2.5 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg bg-white text-slate-900"
                             >
-                              {!speakerOptions.some((c) => c.key === editingSpeaker) &&
+                              {!speakerOptions.some((m) => m.char.key === editingSpeaker) &&
                                 editingSpeaker && (
                                   <option value={editingSpeaker}>{editingSpeaker}</option>
                                 )}
-                              {speakerOptions.map((c) => (
-                                <option key={c.key} value={c.key}>
-                                  {c.displayName || c.key}
+                              {speakerOptions.map((m) => (
+                                <option
+                                  key={`${m.sourceAssetId}::${m.char.key}`}
+                                  value={m.char.key}
+                                >
+                                  {m.char.displayName || m.char.key}
+                                  {m.isGuest ? `（${m.sourceAssetId}）` : ''}
                                 </option>
                               ))}
                             </select>
@@ -1684,8 +1741,9 @@ export default function ChatScriptComposer({
           {/* Row 1: Character Avatar Strip + Alternating Toggle (交互モード) */}
           <div className="flex items-center gap-2">
             <div className="flex-1 flex items-center gap-1.5 overflow-x-auto py-0.5 no-scrollbar">
-              {activeCastCharacters.length > 0 ? (
-                activeCastCharacters.map((char) => {
+              {activeCastMembers.length > 0 ? (
+                activeCastMembers.map((member) => {
+                  const char = member.char;
                   const isActive = selectedSpeaker === char.key;
                   const isNextPartner =
                     alternateEnabled &&
@@ -1694,9 +1752,14 @@ export default function ChatScriptComposer({
 
                   return (
                     <button
-                      key={char.key}
+                      key={`${member.sourceAssetId}::${char.key}`}
                       type="button"
                       onClick={() => handleSelectSpeaker(char.key)}
+                      title={
+                        member.isGuest
+                          ? `${char.displayName || char.key}（ゲスト: ${member.sourceAssetId}）`
+                          : char.displayName || char.key
+                      }
                       className={`flex items-center gap-1.5 pl-1 pr-2.5 py-1 min-h-[40px] rounded-full border transition-colors shrink-0 cursor-pointer ${
                         isActive
                           ? 'bg-teal-700 border-teal-700 text-white'
@@ -1717,6 +1780,17 @@ export default function ChatScriptComposer({
                       <span className="text-xs font-semibold whitespace-nowrap">
                         {char.displayName || char.key}
                       </span>
+                      {member.isGuest && (
+                        <span
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-none ${
+                            isActive
+                              ? 'bg-white/20 text-white'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          ゲスト
+                        </span>
+                      )}
                     </button>
                   );
                 })
@@ -1959,6 +2033,7 @@ export default function ChatScriptComposer({
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
               {sheetTab === 'scenes' && activeAsset && (
                 <SharedSceneInsertPanel
+                  scenarios={scenarios}
                   activeAsset={activeAsset}
                   onInsertScene={(snippet) => {
                     appendSnippet(snippet);
@@ -1967,51 +2042,15 @@ export default function ChatScriptComposer({
                 />
               )}
 
-              {sheetTab === 'cast' && (
+              {sheetTab === 'cast' && activeAsset && (
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between text-xs text-slate-600">
-                    <span>登録人物から選択（複数可・上限4人）</span>
-                    <span className="tabular-nums font-semibold text-teal-800">
-                      {selectedCast.length} / {MAX_CAST_COUNT}
-                      {selectedCast.length >= MAX_CAST_COUNT ? '（上限）' : ''}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    {assetCharacters.map((char) => {
-                      const isChecked = selectedCast.includes(char.key);
-                      const isAtLimit = !isChecked && selectedCast.length >= MAX_CAST_COUNT;
-                      return (
-                        <button
-                          key={char.key}
-                          type="button"
-                          disabled={isAtLimit}
-                          onClick={() => toggleCastMember(char.key)}
-                          className={`flex items-center gap-2.5 p-2 rounded-xl border text-left transition-colors ${
-                            isChecked
-                              ? 'bg-teal-50 border-teal-700 cursor-pointer'
-                              : isAtLimit
-                                ? 'bg-slate-50 border-slate-200 opacity-45 cursor-not-allowed'
-                                : 'bg-white border-slate-200 hover:bg-slate-50 cursor-pointer'
-                          }`}
-                        >
-                          <div className="w-9 h-9 rounded-full overflow-hidden bg-slate-100 shrink-0">
-                            <SafeImage
-                              src={char.avatarUrl}
-                              alt={char.displayName}
-                              fallbackLabel={char.displayName}
-                              fallbackColor={char.color}
-                              className="w-full h-full object-cover object-top"
-                            />
-                          </div>
-                          <span className="text-xs font-semibold text-slate-900 truncate flex-1">
-                            {char.displayName || char.key}
-                          </span>
-                          {isChecked && <Check className="w-4 h-4 text-teal-700 shrink-0" />}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <SharedCastSelector
+                    scenarios={scenarios}
+                    activeAsset={activeAsset}
+                    selectedCast={selectedCast}
+                    maxCount={MAX_CAST_COUNT}
+                    onToggleMember={toggleCastMember}
+                  />
 
                   <button
                     type="button"
@@ -2030,7 +2069,7 @@ export default function ChatScriptComposer({
                   activeAsset={activeAsset}
                   playerTarget={playerTarget}
                   defaultTitle={draft.title}
-                  highlightedCharacterKeys={activeCastCharacters.map((c) => c.key)}
+                  highlightedCharacterKeys={activeCastMembers.map((m) => m.castToken)}
                   allowAssetSwitch={false}
                   onInsertSnippet={(snippet) => {
                     appendSnippet(snippet);

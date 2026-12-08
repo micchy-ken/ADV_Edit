@@ -120,6 +120,13 @@ export default function App() {
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
+  const [syncNotice, setSyncNotice] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const syncRequestIdRef = useRef<number>(0);
+  const syncNoticeTimerRef = useRef<number | null>(null);
+
   const debounceTimerRef = useRef<number | null>(null);
   const pendingSaveRef = useRef<PendingSavePayload | null>(null);
 
@@ -141,28 +148,77 @@ export default function App() {
     setShowKeyModal(true);
   }, []);
 
-  const handleSyncGitHub = useCallback(async (targetIdOverride?: PlayerTargetId) => {
-    const targetId = targetIdOverride ?? playerTargetIdRef.current;
-    setSyncState((prev) => ({
-      ...prev,
-      status: 'syncing',
-      errorMessage: null,
-    }));
-
-    const result = await syncScenariosFromGitHub(targetId);
-    // Ignore stale response if the user switched targets while syncing
-    if (playerTargetIdRef.current !== targetId) return;
-
-    setScenarios(result.scenarios);
-    setSyncState({
-      status: result.error ? 'error' : 'ready',
-      source: result.source,
-      branch: result.branch,
-      syncedAt: result.syncedAt,
-      errorMessage: result.error ?? null,
-      scenarioCount: Object.keys(result.scenarios).length,
-    });
+  const showSyncNotice = useCallback((type: 'success' | 'error', message: string) => {
+    if (syncNoticeTimerRef.current !== null) {
+      window.clearTimeout(syncNoticeTimerRef.current);
+      syncNoticeTimerRef.current = null;
+    }
+    setSyncNotice({ type, message });
+    syncNoticeTimerRef.current = window.setTimeout(() => {
+      setSyncNotice(null);
+      syncNoticeTimerRef.current = null;
+    }, 3500);
   }, []);
+
+  const handleSyncGitHub = useCallback(
+    async (options?: { targetId?: PlayerTargetId; showFeedback?: boolean }) => {
+      const targetId = options?.targetId ?? playerTargetIdRef.current;
+      const showFeedback = Boolean(options?.showFeedback);
+      const reqId = ++syncRequestIdRef.current;
+
+      setSyncState((prev) => ({
+        ...prev,
+        status: 'syncing',
+        errorMessage: null,
+      }));
+
+      try {
+        const result = await syncScenariosFromGitHub(targetId);
+        // Ignore stale response if a newer sync started or user switched targets
+        if (syncRequestIdRef.current !== reqId || playerTargetIdRef.current !== targetId) {
+          return;
+        }
+
+        const count = Object.keys(result.scenarios).length;
+        setScenarios(result.scenarios);
+        setSyncState({
+          status: result.error ? 'error' : 'ready',
+          source: result.source,
+          branch: result.branch,
+          syncedAt: result.syncedAt,
+          errorMessage: result.error ?? null,
+          scenarioCount: count,
+        });
+
+        if (showFeedback) {
+          const targetConfig = getPlayerTargetConfig(targetId);
+          if (result.error) {
+            showSyncNotice('error', result.error);
+          } else {
+            showSyncNotice(
+              'success',
+              `アセットを同期しました（${targetConfig.label}・${count}件）`
+            );
+          }
+        }
+      } catch (err: unknown) {
+        if (syncRequestIdRef.current !== reqId || playerTargetIdRef.current !== targetId) {
+          return;
+        }
+        const message =
+          err instanceof Error ? err.message : 'アセットの同期中にエラーが発生しました。';
+        setSyncState((prev) => ({
+          ...prev,
+          status: 'error',
+          errorMessage: message,
+        }));
+        if (showFeedback) {
+          showSyncNotice('error', message);
+        }
+      }
+    },
+    [showSyncNotice]
+  );
 
   const loadDocuments = useCallback(
     async (accessKeyOverride?: string) => {
@@ -274,6 +330,9 @@ export default function App() {
       if (debounceTimerRef.current !== null) {
         window.clearTimeout(debounceTimerRef.current);
       }
+      if (syncNoticeTimerRef.current !== null) {
+        window.clearTimeout(syncNoticeTimerRef.current);
+      }
     };
   }, []);
 
@@ -301,7 +360,7 @@ export default function App() {
             scenarioCount: Object.keys(cached.scenarios).length,
           });
         }
-        void handleSyncGitHub(selectedTargetId);
+        void handleSyncGitHub({ targetId: selectedTargetId, showFeedback: true });
       }
     };
 
@@ -631,13 +690,13 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       {/* Top Bar: Single row, dropdown menu on mobile/tablet (< lg), 3-zone bar on desktop (lg+) */}
-      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-3 sm:px-6 h-14 flex items-center justify-between gap-2 lg:gap-8 shrink-0">
+      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-3 sm:px-5 h-14 flex items-center justify-between gap-2 lg:gap-4 shrink-0">
         {/* Zone 1: Brand wordmark (sm+) & Mobile/Tablet Dropdown Trigger (< lg) */}
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
             onClick={handleSwitchToList}
-            className="hidden sm:inline-block text-base font-bold tracking-tight text-slate-900 hover:text-teal-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="hidden sm:inline-block text-sm xl:text-base font-bold tracking-tight text-slate-900 hover:text-teal-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             ADV シナリオエディター
           </button>
@@ -747,9 +806,9 @@ export default function App() {
                     disabled={syncState.status === 'syncing'}
                     onClick={() => {
                       setIsNavMenuOpen(false);
-                      handleSyncGitHub();
+                      handleSyncGitHub({ showFeedback: true });
                     }}
-                    className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors cursor-pointer"
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
                   >
                     <RefreshCw
                       className={`w-4 h-4 shrink-0 ${
@@ -780,7 +839,7 @@ export default function App() {
         </div>
 
         {/* Zone 2: Clean single-line text navigation links (Desktop lg+) */}
-        <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-600">
+        <nav className="hidden lg:flex items-center gap-3.5 xl:gap-6 text-xs xl:text-sm font-medium text-slate-600 min-w-0">
           <button
             type="button"
             onClick={handleSwitchToList}
@@ -821,11 +880,16 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => handleSyncGitHub()}
+            onClick={() => handleSyncGitHub({ showFeedback: true })}
             disabled={syncState.status === 'syncing'}
-            className="py-1 hover:text-slate-900 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 py-1 hover:text-slate-900 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            {syncState.status === 'syncing' ? '同期中...' : 'アセット同期'}
+            <RefreshCw
+              className={`w-3.5 h-3.5 shrink-0 ${
+                syncState.status === 'syncing' ? 'animate-spin' : ''
+              }`}
+            />
+            <span>{syncState.status === 'syncing' ? '同期中...' : 'アセット同期'}</span>
           </button>
 
           <button
@@ -873,7 +937,7 @@ export default function App() {
             isCreatingDraft={isCreatingDraft}
             draftsError={draftsError}
             onSelectAssetForNewDraft={handleSelectAssetForNewDraft}
-            onSyncNow={() => handleSyncGitHub()}
+            onSyncNow={() => handleSyncGitHub({ showFeedback: true })}
           />
         ) : view === 'editor' && activeDraft ? (
           <ScriptEditorWorkspace
@@ -944,6 +1008,27 @@ export default function App() {
           onSubmitKey={handleSubmitAccessKey}
           onCancel={canDismissKeyModal ? () => setShowKeyModal(false) : undefined}
         />
+      )}
+      {/* Manual Asset Sync Feedback Toast */}
+      {syncNotice && (
+        <button
+          type="button"
+          onClick={() => setSyncNotice(null)}
+          role="status"
+          aria-live="polite"
+          className={`fixed top-16 right-4 z-40 max-w-sm px-3.5 py-2.5 rounded-xl border shadow-lg text-xs font-semibold flex items-center gap-2 text-left cursor-pointer transition-opacity ${
+            syncNotice.type === 'success'
+              ? 'bg-teal-900 text-white border-teal-800'
+              : 'bg-amber-50 text-amber-900 border-amber-300'
+          }`}
+        >
+          {syncNotice.type === 'success' ? (
+            <Check className="w-4 h-4 shrink-0 text-teal-300" />
+          ) : (
+            <RefreshCw className="w-4 h-4 shrink-0 text-amber-700" />
+          )}
+          <span>{syncNotice.message}</span>
+        </button>
       )}
     </div>
   );

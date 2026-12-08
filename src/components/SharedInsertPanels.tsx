@@ -3,12 +3,18 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { CharacterConfig, ScenarioConfig } from '../types';
 import {
   buildPlayerLaunchLinkTag,
   PlayerTargetConfig,
 } from '../services/githubScenarioSync';
+import {
+  formatCrossAssetToken,
+  parseCrossAssetToken,
+  resolveCharacterWithSource,
+  ResolvedCastMember,
+} from '../utils/scriptLines';
 import SafeImage from './SafeImage';
 import {
   Check,
@@ -24,6 +30,7 @@ import {
   Sparkles,
   Type,
   Users,
+  X,
 } from 'lucide-react';
 
 export interface SolidColorSceneOption {
@@ -39,29 +46,44 @@ export const SOLID_COLOR_SCENES: readonly SolidColorSceneOption[] = [
 ];
 
 interface SharedSceneInsertPanelProps {
+  scenarios: Record<string, ScenarioConfig>;
   activeAsset: ScenarioConfig;
   onInsertScene: (snippet: string) => void;
 }
 
 /**
  * Unified Scene & Backdrop insertion panel shared identically by Text Mode and Chat Mode.
+ * Supports cross-asset guest backgrounds via `【シーン】（アセット名）シーン名`.
  */
 export function SharedSceneInsertPanel({
+  scenarios,
   activeAsset,
   onInsertScene,
 }: SharedSceneInsertPanelProps) {
   const [sceneTelop, setSceneTelop] = useState('');
+  const [browseAssetId, setBrowseAssetId] = useState<string>(activeAsset.id);
+
+  useEffect(() => {
+    setBrowseAssetId(activeAsset.id);
+  }, [activeAsset.id]);
+
+  const assetIds = useMemo(() => Object.keys(scenarios), [scenarios]);
+  const browseAsset = scenarios[browseAssetId] || activeAsset;
+  const isGuestAsset = browseAsset.id !== activeAsset.id;
 
   const scenes = useMemo(
-    () => Object.entries(activeAsset.scenes || {}),
-    [activeAsset]
+    () => Object.entries(browseAsset.scenes || {}),
+    [browseAsset]
   );
 
-  const handleSelectScene = (sceneKey: string) => {
+  const handleSelectScene = (sceneKey: string, isSolidColor = false) => {
     const cleanTelop = sceneTelop.trim();
+    const sceneToken = isSolidColor
+      ? sceneKey
+      : formatCrossAssetToken(browseAsset.id, sceneKey, activeAsset.id);
     const snippet = cleanTelop
-      ? `【シーン】${sceneKey}「${cleanTelop}」`
-      : `【シーン】${sceneKey}`;
+      ? `【シーン】${sceneToken}「${cleanTelop}」`
+      : `【シーン】${sceneToken}`;
     onInsertScene(snippet);
     if (cleanTelop) {
       setSceneTelop('');
@@ -70,6 +92,42 @@ export function SharedSceneInsertPanel({
 
   return (
     <div className="space-y-5">
+      {/* Reference Asset Selector (Default = active asset; choose another for guest backgrounds) */}
+      {assetIds.length > 1 && (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="shared-scene-asset-select"
+              className="text-xs font-semibold text-slate-700"
+            >
+              参照アセット
+            </label>
+            {isGuestAsset && (
+              <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 rounded">
+                ゲスト背景（自動付与）
+              </span>
+            )}
+          </div>
+          <select
+            id="shared-scene-asset-select"
+            value={browseAsset.id}
+            onChange={(e) => setBrowseAssetId(e.target.value)}
+            className="w-full px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
+          >
+            <option value={activeAsset.id}>
+              {activeAsset.id}（現在のアセット · {Object.keys(activeAsset.scenes || {}).length}件）
+            </option>
+            {assetIds
+              .filter((id) => id !== activeAsset.id)
+              .map((id) => (
+                <option key={id} value={id}>
+                  {id}（ゲスト · {Object.keys(scenarios[id].scenes || {}).length}件）
+                </option>
+              ))}
+          </select>
+        </div>
+      )}
+
       {/* Optional Central Telop */}
       <div className="space-y-1.5">
         <label
@@ -88,14 +146,16 @@ export function SharedSceneInsertPanel({
         />
       </div>
 
-      {/* Active Asset Registered Scenes */}
+      {/* Browsed Asset Registered Scenes */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between text-xs">
-          <span className="font-semibold text-slate-700 flex items-center gap-1.5">
-            <ImageIcon className="w-3.5 h-3.5 text-slate-500" />
-            <span>{activeAsset.id} のシーン背景</span>
+          <span className="font-semibold text-slate-700 flex items-center gap-1.5 min-w-0">
+            <ImageIcon className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            <span className="truncate">
+              {browseAsset.id} のシーン背景{isGuestAsset ? '（ゲスト）' : ''}
+            </span>
           </span>
-          <span className="text-slate-500 tabular-nums">{scenes.length} 件</span>
+          <span className="text-slate-500 tabular-nums shrink-0">{scenes.length} 件</span>
         </div>
 
         {scenes.length === 0 ? (
@@ -104,30 +164,33 @@ export function SharedSceneInsertPanel({
           </p>
         ) : (
           <div className="grid grid-cols-2 gap-2.5">
-            {scenes.map(([sceneKey, sceneUrl]) => (
-              <button
-                key={sceneKey}
-                type="button"
-                onClick={() => handleSelectScene(sceneKey)}
-                className="group text-left rounded-lg border border-slate-200 overflow-hidden bg-white hover:border-teal-700 transition-colors cursor-pointer"
-              >
-                <div className="relative aspect-video bg-slate-900 overflow-hidden">
-                  <SafeImage
-                    src={sceneUrl}
-                    alt={sceneKey}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                  />
-                </div>
-                <div className="px-2.5 py-2">
-                  <div className="text-xs font-semibold text-slate-900 truncate">
-                    {sceneKey}
+            {scenes.map(([sceneKey, sceneUrl]) => {
+              const token = formatCrossAssetToken(browseAsset.id, sceneKey, activeAsset.id);
+              return (
+                <button
+                  key={`${browseAsset.id}-${sceneKey}`}
+                  type="button"
+                  onClick={() => handleSelectScene(sceneKey, false)}
+                  className="group text-left rounded-lg border border-slate-200 overflow-hidden bg-white hover:border-teal-700 transition-colors cursor-pointer"
+                >
+                  <div className="relative aspect-video bg-slate-900 overflow-hidden">
+                    <SafeImage
+                      src={sceneUrl}
+                      alt={sceneKey}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                    />
                   </div>
-                  <div className="text-[11px] font-mono text-slate-500 truncate">
-                    【シーン】{sceneKey}
+                  <div className="px-2.5 py-2">
+                    <div className="text-xs font-semibold text-slate-900 truncate">
+                      {sceneKey}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 truncate">
+                      【シーン】{token}
+                    </div>
                   </div>
-                </div>
-              </button>
-            ))}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -140,7 +203,7 @@ export function SharedSceneInsertPanel({
             <button
               key={bg.key}
               type="button"
-              onClick={() => handleSelectScene(bg.key)}
+              onClick={() => handleSelectScene(bg.key, true)}
               className="flex items-center gap-2.5 p-2.5 rounded-lg border border-slate-200 bg-white hover:border-teal-700 transition-colors cursor-pointer text-left"
             >
               <span
@@ -162,12 +225,191 @@ export function SharedSceneInsertPanel({
   );
 }
 
+interface SharedCastSelectorProps {
+  scenarios: Record<string, ScenarioConfig>;
+  activeAsset: ScenarioConfig;
+  selectedCast: string[];
+  maxCount?: number;
+  compact?: boolean;
+  onToggleMember: (castToken: string) => void;
+}
+
+/**
+ * Shared cast picker supporting mixed selection across the active asset and guest assets
+ * (`（アセット名）キャラ名`) with a live removable chip tray.
+ */
+export function SharedCastSelector({
+  scenarios,
+  activeAsset,
+  selectedCast,
+  maxCount = 4,
+  compact = false,
+  onToggleMember,
+}: SharedCastSelectorProps) {
+  const [browseAssetId, setBrowseAssetId] = useState<string>(activeAsset.id);
+
+  useEffect(() => {
+    setBrowseAssetId(activeAsset.id);
+  }, [activeAsset.id]);
+
+  const assetIds = useMemo(() => Object.keys(scenarios), [scenarios]);
+  const browseAsset = scenarios[browseAssetId] || activeAsset;
+  const isGuestAsset = browseAsset.id !== activeAsset.id;
+
+  const characters = useMemo(
+    () => Object.values(browseAsset.characters || {}),
+    [browseAsset]
+  );
+
+  return (
+    <div className="space-y-3">
+      {/* Selected Cast Chip Tray (supports removing members across assets) */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between text-xs text-slate-600">
+          <span className="font-semibold text-slate-700">
+            登録人物から選択（複数可・上限{maxCount}人）
+          </span>
+          <span className="tabular-nums font-semibold text-teal-800">
+            {selectedCast.length} / {maxCount}
+            {selectedCast.length >= maxCount ? '（上限）' : ''}
+          </span>
+        </div>
+
+        {selectedCast.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 p-2 rounded-lg bg-slate-50 border border-slate-200">
+            {selectedCast.map((token) => {
+              const resolved = resolveCharacterWithSource(token, activeAsset.id, scenarios);
+              const parsed = parseCrossAssetToken(token);
+              const displayLabel = resolved?.char.displayName || parsed.name;
+              const guestLabel =
+                resolved?.isGuest ? resolved.sourceAssetId : parsed.assetId;
+              return (
+                <button
+                  key={token}
+                  type="button"
+                  onClick={() => onToggleMember(token)}
+                  title={`${token} を選択解除`}
+                  className="inline-flex items-center gap-1.5 pl-1 pr-2 py-1 text-xs font-medium bg-white border border-teal-300 text-slate-800 rounded-full hover:border-red-300 hover:bg-red-50/50 transition-colors cursor-pointer"
+                >
+                  <span className="w-5 h-5 rounded-full overflow-hidden bg-slate-100 shrink-0">
+                    <SafeImage
+                      src={resolved?.char.avatarUrl}
+                      alt={displayLabel}
+                      fallbackLabel={displayLabel}
+                      fallbackColor={resolved?.char.color}
+                      className="w-full h-full object-cover object-top"
+                    />
+                  </span>
+                  <span className="truncate max-w-[140px]">
+                    {guestLabel ? `（${guestLabel}）${displayLabel}` : displayLabel}
+                  </span>
+                  <X className="w-3 h-3 text-slate-400 shrink-0" />
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Reference Asset Switcher */}
+      {assetIds.length > 1 && (
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <label className="text-[11px] font-semibold text-slate-600">
+              表示するアセット
+            </label>
+            {isGuestAsset && (
+              <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 rounded">
+                ゲスト出演（（{browseAsset.id}）付きで登録）
+              </span>
+            )}
+          </div>
+          <select
+            value={browseAsset.id}
+            onChange={(e) => setBrowseAssetId(e.target.value)}
+            aria-label="登場人物の参照アセット"
+            className="w-full px-2.5 py-1.5 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
+          >
+            <option value={activeAsset.id}>
+              {activeAsset.id}（現在のアセット · {Object.keys(activeAsset.characters || {}).length}人）
+            </option>
+            {assetIds
+              .filter((id) => id !== activeAsset.id)
+              .map((id) => (
+                <option key={id} value={id}>
+                  {id}（ゲスト · {Object.keys(scenarios[id].characters || {}).length}人）
+                </option>
+              ))}
+          </select>
+        </div>
+      )}
+
+      {/* Character Grid */}
+      {characters.length === 0 ? (
+        <p className="py-4 text-center text-xs text-slate-500 bg-slate-50 rounded-lg border border-slate-200">
+          このアセットに登録されたキャラクターはありません。
+        </p>
+      ) : (
+        <div className="grid grid-cols-2 gap-2">
+          {characters.map((char) => {
+            const castToken = formatCrossAssetToken(browseAsset.id, char.key, activeAsset.id);
+            const isChecked = selectedCast.includes(castToken);
+            const isAtLimit = !isChecked && selectedCast.length >= maxCount;
+            return (
+              <button
+                key={`${browseAsset.id}-${char.key}`}
+                type="button"
+                disabled={isAtLimit}
+                onClick={() => onToggleMember(castToken)}
+                className={`flex items-center gap-2 ${
+                  compact ? 'p-2 rounded-lg' : 'p-2 rounded-xl'
+                } border text-left transition-colors ${
+                  isChecked
+                    ? 'bg-teal-50 border-teal-700 cursor-pointer'
+                    : isAtLimit
+                      ? 'bg-slate-50 border-slate-200 opacity-45 cursor-not-allowed'
+                      : 'bg-white border-slate-200 hover:bg-slate-50 cursor-pointer'
+                }`}
+              >
+                <div
+                  className={`${
+                    compact ? 'w-7 h-7' : 'w-9 h-9'
+                  } rounded-full overflow-hidden bg-slate-100 shrink-0`}
+                >
+                  <SafeImage
+                    src={char.avatarUrl}
+                    alt={char.displayName}
+                    fallbackLabel={char.displayName}
+                    fallbackColor={char.color}
+                    className="w-full h-full object-cover object-top"
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-slate-900 truncate">
+                    {char.displayName || char.key}
+                  </div>
+                  {isGuestAsset && (
+                    <div className="text-[10px] text-amber-700 truncate">
+                      {browseAsset.id}
+                    </div>
+                  )}
+                </div>
+                {isChecked && <Check className="w-4 h-4 text-teal-700 shrink-0" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface SharedStructureEffectsPanelProps {
   scenarios: Record<string, ScenarioConfig>;
   activeAsset: ScenarioConfig;
   playerTarget: PlayerTargetConfig;
   defaultTitle?: string;
-  /** Optional list of character keys currently registered in 【登場人物】 to highlight & sort first */
+  /** Optional list of character keys/tokens currently registered in 【登場人物】 to highlight & sort first */
   highlightedCharacterKeys?: string[];
   /** Whether asset switching tags can be inserted (true in Text Mode, false in fixed-asset Chat Mode) */
   allowAssetSwitch?: boolean;
@@ -176,7 +418,7 @@ interface SharedStructureEffectsPanelProps {
 
 /**
  * Unified Structure & Effects panel shared identically by Text Mode and Chat Mode.
- * Includes the 2-step Spotlight picker (スポット開始 -> 登場人物を選択).
+ * Includes the 2-step Spotlight picker (スポット開始 -> 登場人物を選択, including guests).
  */
 export function SharedStructureEffectsPanel({
   scenarios,
@@ -188,9 +430,14 @@ export function SharedStructureEffectsPanel({
   onInsertSnippet,
 }: SharedStructureEffectsPanelProps) {
   const [isSpotlightPickerOpen, setIsSpotlightPickerOpen] = useState(false);
+  const [spotlightAssetId, setSpotlightAssetId] = useState<string>(activeAsset.id);
   const [titleInput, setTitleInput] = useState('');
   const [continueUrl, setContinueUrl] = useState('');
   const [copiedLaunchTag, setCopiedLaunchTag] = useState(false);
+
+  useEffect(() => {
+    setSpotlightAssetId(activeAsset.id);
+  }, [activeAsset.id]);
 
   const playerLaunchLinkTag = useMemo(
     () => buildPlayerLaunchLinkTag(playerTarget),
@@ -209,21 +456,60 @@ export function SharedStructureEffectsPanel({
 
   const assetIds = useMemo(() => Object.keys(scenarios), [scenarios]);
 
-  const highlightedSet = useMemo(
-    () => new Set(highlightedCharacterKeys),
-    [highlightedCharacterKeys]
+  const highlightedMembers = useMemo<ResolvedCastMember[]>(() => {
+    const result: ResolvedCastMember[] = [];
+    const seen = new Set<string>();
+    for (const raw of highlightedCharacterKeys) {
+      const resolved = resolveCharacterWithSource(raw, activeAsset.id, scenarios);
+      if (!resolved) continue;
+      const uid = `${resolved.sourceAssetId}::${resolved.char.key}`;
+      if (!seen.has(uid)) {
+        seen.add(uid);
+        result.push(resolved);
+      }
+    }
+    return result;
+  }, [highlightedCharacterKeys, activeAsset.id, scenarios]);
+
+  const highlightedUidSet = useMemo(
+    () => new Set(highlightedMembers.map((m) => `${m.sourceAssetId}::${m.char.key}`)),
+    [highlightedMembers]
   );
 
-  // Characters available for Spotlight: active asset characters, with currently active cast sorted first
-  const spotlightCharacters = useMemo<CharacterConfig[]>(() => {
-    const allChars = Object.values(activeAsset.characters || {});
-    if (highlightedSet.size === 0) return allChars;
-    return [...allChars].sort((a, b) => {
-      const aActive = highlightedSet.has(a.key) ? 1 : 0;
-      const bActive = highlightedSet.has(b.key) ? 1 : 0;
-      return bActive - aActive;
-    });
-  }, [activeAsset, highlightedSet]);
+  const spotlightBrowseAsset = scenarios[spotlightAssetId] || activeAsset;
+
+  // Characters available for Spotlight:
+  // When viewing active asset, include on-stage guests from 【登場人物】 first + active asset characters;
+  // when switched to another asset, show that asset's characters.
+  const spotlightCharacters = useMemo<ResolvedCastMember[]>(() => {
+    const list: ResolvedCastMember[] = [];
+    const seen = new Set<string>();
+
+    if (spotlightBrowseAsset.id === activeAsset.id) {
+      for (const m of highlightedMembers) {
+        const uid = `${m.sourceAssetId}::${m.char.key}`;
+        if (!seen.has(uid)) {
+          seen.add(uid);
+          list.push(m);
+        }
+      }
+    }
+
+    for (const char of Object.values(spotlightBrowseAsset.characters || {})) {
+      const uid = `${spotlightBrowseAsset.id}::${char.key}`;
+      if (!seen.has(uid)) {
+        seen.add(uid);
+        list.push({
+          char,
+          sourceAssetId: spotlightBrowseAsset.id,
+          isGuest: spotlightBrowseAsset.id !== activeAsset.id,
+          castToken: formatCrossAssetToken(spotlightBrowseAsset.id, char.key, activeAsset.id),
+        });
+      }
+    }
+
+    return list;
+  }, [spotlightBrowseAsset, activeAsset.id, highlightedMembers]);
 
   // Items available for display (current asset first; in Text Mode also include other assets' items)
   const displayItems = useMemo(() => {
@@ -326,37 +612,59 @@ export function SharedStructureEffectsPanel({
               </span>
             </div>
 
+            {assetIds.length > 1 && (
+              <select
+                value={spotlightBrowseAsset.id}
+                onChange={(e) => setSpotlightAssetId(e.target.value)}
+                aria-label="スポット人物の参照アセット"
+                className="w-full px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
+              >
+                <option value={activeAsset.id}>
+                  {activeAsset.id}（現在のアセット＋登場中ゲスト）
+                </option>
+                {assetIds
+                  .filter((id) => id !== activeAsset.id)
+                  .map((id) => (
+                    <option key={id} value={id}>
+                      {id}（ゲスト）
+                    </option>
+                  ))}
+              </select>
+            )}
+
             {spotlightCharacters.length === 0 ? (
               <p className="text-xs text-slate-500 py-2">
                 このアセットに登録された登場人物がありません。
               </p>
             ) : (
               <div className="grid grid-cols-2 gap-2">
-                {spotlightCharacters.map((char) => {
-                  const isOnStage = highlightedSet.has(char.key);
+                {spotlightCharacters.map((member) => {
+                  const uid = `${member.sourceAssetId}::${member.char.key}`;
+                  const isOnStage = highlightedUidSet.has(uid);
                   return (
                     <button
-                      key={char.key}
+                      key={uid}
                       type="button"
-                      onClick={() => handleSelectSpotlightCharacter(char.key)}
+                      onClick={() => handleSelectSpotlightCharacter(member.char.key)}
                       className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 bg-white hover:border-teal-700 hover:bg-teal-50/40 text-left transition-colors cursor-pointer"
                     >
                       <div className="w-8 h-8 rounded-full overflow-hidden bg-slate-100 border border-slate-200 shrink-0">
                         <SafeImage
-                          src={char.avatarUrl}
-                          alt={char.displayName || char.key}
-                          fallbackLabel={char.displayName || char.key}
-                          fallbackColor={char.color}
+                          src={member.char.avatarUrl}
+                          alt={member.char.displayName || member.char.key}
+                          fallbackLabel={member.char.displayName || member.char.key}
+                          fallbackColor={member.char.color}
                           className="w-full h-full object-cover object-top"
                         />
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="text-xs font-semibold text-slate-900 truncate">
-                          {char.displayName || char.key}
+                          {member.char.displayName || member.char.key}
                         </div>
                         <div className="text-[10px] text-slate-500 truncate">
                           {isOnStage ? '登場中 · ' : ''}
-                          {char.key}
+                          {member.isGuest ? `${member.sourceAssetId} · ` : ''}
+                          {member.char.key}
                         </div>
                       </div>
                     </button>
