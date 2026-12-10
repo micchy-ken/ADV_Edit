@@ -8,7 +8,6 @@ import { EditorDraft, PlayerPlaybackMode } from '../types';
 import {
   RecordQueueButton,
   RecordStatusBadge,
-  RecordStatusDetail,
 } from './RecordStatusControls';
 import {
   Archive,
@@ -405,7 +404,7 @@ export default function ScenarioListView({
                       {renderSortIcon('assetId')}
                     </button>
                   </th>
-                  <th className="py-3 px-3 min-w-[180px]">
+                  <th className="py-3 px-2.5 min-w-[140px]">
                     <button
                       type="button"
                       onClick={() => handleSort('title')}
@@ -415,8 +414,8 @@ export default function ScenarioListView({
                       {renderSortIcon('title')}
                     </button>
                   </th>
-                  <th className="py-3 px-3 whitespace-nowrap min-w-[140px]">
-                    録画状態
+                  <th className="py-3 px-2 text-center whitespace-nowrap">
+                    録画
                   </th>
                   <th className="py-3 px-3 whitespace-nowrap">
                     <button
@@ -456,7 +455,7 @@ export default function ScenarioListView({
                       <td className="py-3.5 pl-5 pr-3 text-xs font-medium text-slate-600 whitespace-nowrap">
                         {draft.assetId}
                       </td>
-                      <td className="py-3.5 px-3 max-w-[260px]">
+                      <td className="py-3.5 px-2.5 max-w-[260px]">
                         <button
                           type="button"
                           onClick={() => onOpenDraft(draft.id)}
@@ -472,15 +471,13 @@ export default function ScenarioListView({
                           )}
                         </button>
                       </td>
-                      <td className="py-3.5 px-3 max-w-[220px]">
-                        <div className="flex flex-col items-start gap-1 min-w-0">
-                          <RecordStatusBadge status={draft.recordStatus} compact />
-                          <RecordStatusDetail
-                            status={draft.recordStatus}
-                            recordFile={draft.recordFile}
-                            recordError={draft.recordError}
-                          />
-                        </div>
+                      <td className="py-3.5 px-2 text-center whitespace-nowrap">
+                        <RecordStatusBadge
+                          status={draft.recordStatus}
+                          iconOnly
+                          recordFile={draft.recordFile}
+                          recordError={draft.recordError}
+                        />
                       </td>
                       <td className="py-3.5 px-3 text-xs text-slate-500 tabular-nums whitespace-nowrap">
                         {formatFullDateTime(draft.createdAt)}
@@ -518,30 +515,31 @@ export default function ScenarioListView({
                               type="button"
                               onClick={() => onPlayDraft(draft.id, 'standard')}
                               title="本番環境で再生"
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer"
+                              aria-label={`${draft.title} を再生`}
+                              className="inline-flex items-center justify-center p-1.5 text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer"
                             >
-                              <Play className="w-3 h-3 fill-current" />
-                              <span>再生</span>
+                              <Play className="w-3.5 h-3.5 fill-current" />
                             </button>
                             <button
                               type="button"
                               onClick={() => onPlayDraft(draft.id, 'cinema')}
                               title="シネマモードで再生 (?mode=cinema)"
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                              aria-label={`${draft.title} をシネマモードで再生`}
+                              className="inline-flex items-center justify-center p-1.5 text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
                             >
-                              <Film className="w-3 h-3" />
-                              <span>シネマ</span>
+                              <Film className="w-3.5 h-3.5" />
                             </button>
                             <RecordQueueButton
                               status={draft.recordStatus}
                               isQueueing={queueingRecordIds.has(draft.id)}
                               onClick={() => onQueueRecording(draft.id)}
                               size="sm"
+                              iconOnly
                             />
                             <button
                               type="button"
                               onClick={() => onOpenDraft(draft.id)}
-                              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+                              className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
                             >
                               開く
                             </button>
@@ -616,6 +614,12 @@ export default function ScenarioListView({
                         )}
                       </div>
                     </button>
+                    <RecordStatusBadge
+                      status={draft.recordStatus}
+                      iconOnly
+                      recordFile={draft.recordFile}
+                      recordError={draft.recordError}
+                    />
                   </div>
 
                   <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-500 tabular-nums">
@@ -627,19 +631,6 @@ export default function ScenarioListView({
                       <span className="text-slate-400">更新: </span>
                       <span className="text-slate-700">{formatFullDateTime(draft.updatedAt)}</span>
                     </div>
-                  </div>
-
-                  {/* Mobile Recording Status Row */}
-                  <div className="flex flex-col gap-1 pt-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[11px] text-slate-400">録画状態:</span>
-                      <RecordStatusBadge status={draft.recordStatus} compact />
-                    </div>
-                    <RecordStatusDetail
-                      status={draft.recordStatus}
-                      recordFile={draft.recordFile}
-                      recordError={draft.recordError}
-                    />
                   </div>
 
                   <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
@@ -671,25 +662,27 @@ export default function ScenarioListView({
                         <button
                           type="button"
                           onClick={() => onPlayDraft(draft.id, 'standard')}
-                          className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+                          title="本番環境で再生"
+                          aria-label={`${draft.title} を再生`}
+                          className="inline-flex items-center justify-center p-2 text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
                         >
-                          <Play className="w-3 h-3 fill-current" />
-                          <span>再生</span>
+                          <Play className="w-4 h-4 fill-current" />
                         </button>
                         <button
                           type="button"
                           onClick={() => onPlayDraft(draft.id, 'cinema')}
                           title="シネマモードで再生 (?mode=cinema)"
-                          className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
+                          aria-label={`${draft.title} をシネマモードで再生`}
+                          className="inline-flex items-center justify-center p-2 text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
                         >
-                          <Film className="w-3 h-3" />
-                          <span>シネマ</span>
+                          <Film className="w-4 h-4" />
                         </button>
                         <RecordQueueButton
                           status={draft.recordStatus}
                           isQueueing={queueingRecordIds.has(draft.id)}
                           onClick={() => onQueueRecording(draft.id)}
                           size="md"
+                          iconOnly
                         />
                         <button
                           type="button"
