@@ -4,9 +4,9 @@
  */
 
 import React, { useMemo, useState } from 'react';
-import { EditorDraft, PlayerPlaybackMode } from '../types';
+import { EditorDraft, PlayerPlaybackMode, RecordFormat } from '../types';
 import {
-  RecordQueueButton,
+  RecordQueueButtons,
   RecordStatusBadge,
 } from './RecordStatusControls';
 import {
@@ -33,10 +33,10 @@ interface ScenarioListViewProps {
   activeDraftId: string | null;
   isLoadingDrafts: boolean;
   draftsError: string | null;
-  queueingRecordIds: Set<string>;
+  queueingRecordFormats: Record<string, RecordFormat>;
   onPlayDraft: (draftId: string, mode?: PlayerPlaybackMode) => void;
   onOpenDraft: (draftId: string) => void;
-  onQueueRecording: (draftId: string) => void;
+  onQueueRecording: (draftId: string, format: RecordFormat) => void;
   onToggleArchive: (draftId: string, archived: boolean) => Promise<boolean | void> | boolean | void;
   onDeleteDraft: (draftId: string) => void;
   onRefreshDrafts: () => void;
@@ -64,7 +64,7 @@ export default function ScenarioListView({
   activeDraftId,
   isLoadingDrafts,
   draftsError,
-  queueingRecordIds,
+  queueingRecordFormats,
   onPlayDraft,
   onOpenDraft,
   onQueueRecording,
@@ -470,10 +470,19 @@ export default function ScenarioListView({
                             </span>
                           )}
                         </button>
+                        {draft.recordStatus === 'failed' && draft.recordError && (
+                          <p
+                            title={draft.recordError}
+                            className="mt-0.5 text-[11px] text-red-700 truncate"
+                          >
+                            録画失敗: {draft.recordError}
+                          </p>
+                        )}
                       </td>
                       <td className="py-3.5 px-2 text-center whitespace-nowrap">
                         <RecordStatusBadge
                           status={draft.recordStatus}
+                          format={draft.recordFormat}
                           iconOnly
                           recordFile={draft.recordFile}
                           recordError={draft.recordError}
@@ -529,10 +538,11 @@ export default function ScenarioListView({
                             >
                               <Film className="w-3.5 h-3.5" />
                             </button>
-                            <RecordQueueButton
+                            <RecordQueueButtons
                               status={draft.recordStatus}
-                              isQueueing={queueingRecordIds.has(draft.id)}
-                              onClick={() => onQueueRecording(draft.id)}
+                              currentFormat={draft.recordFormat}
+                              queueingFormat={queueingRecordFormats[draft.id] ?? null}
+                              onQueue={(format) => onQueueRecording(draft.id, format)}
                               size="sm"
                               iconOnly
                             />
@@ -616,11 +626,21 @@ export default function ScenarioListView({
                     </button>
                     <RecordStatusBadge
                       status={draft.recordStatus}
+                      format={draft.recordFormat}
                       iconOnly
                       recordFile={draft.recordFile}
                       recordError={draft.recordError}
                     />
                   </div>
+
+                  {draft.recordStatus === 'failed' && draft.recordError && (
+                    <p
+                      title={draft.recordError}
+                      className="text-[11px] text-red-700 break-words line-clamp-2"
+                    >
+                      録画失敗: {draft.recordError}
+                    </p>
+                  )}
 
                   <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-500 tabular-nums">
                     <div>
@@ -677,10 +697,11 @@ export default function ScenarioListView({
                         >
                           <Film className="w-4 h-4" />
                         </button>
-                        <RecordQueueButton
+                        <RecordQueueButtons
                           status={draft.recordStatus}
-                          isQueueing={queueingRecordIds.has(draft.id)}
-                          onClick={() => onQueueRecording(draft.id)}
+                          currentFormat={draft.recordFormat}
+                          queueingFormat={queueingRecordFormats[draft.id] ?? null}
+                          onQueue={(format) => onQueueRecording(draft.id, format)}
                           size="md"
                           iconOnly
                         />

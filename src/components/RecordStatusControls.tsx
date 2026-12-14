@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { RecordStatus } from '../types';
+import { RecordFormat, RecordStatus } from '../types';
 import {
   AlertCircle,
   CheckCircle2,
@@ -12,7 +12,6 @@ import {
   Clock,
   FileVideo,
   Loader2,
-  Video,
 } from 'lucide-react';
 
 export const RECORD_STATUS_LABELS: Record<RecordStatus, string> = {
@@ -23,28 +22,67 @@ export const RECORD_STATUS_LABELS: Record<RecordStatus, string> = {
   failed: '失敗',
 };
 
+export const RECORD_FORMAT_LABELS: Record<RecordFormat, string> = {
+  vertical: 'スマホ用',
+  horizontal: 'PC用',
+};
+
 export function getRecordStatusLabel(status: RecordStatus): string {
   return RECORD_STATUS_LABELS[status] ?? '未予約';
 }
 
-export function getRecordQueueButtonState(
-  status: RecordStatus,
-  isQueueing = false
-): { label: string; disabled: boolean } {
-  if (isQueueing) {
-    return { label: '予約中...', disabled: true };
-  }
-  if (status === 'queued') {
-    return { label: '予約済み', disabled: true };
-  }
-  if (status === 'recording') {
-    return { label: '録画中', disabled: true };
-  }
-  return { label: '録画予約', disabled: false };
+export function getRecordFormatLabel(format: RecordFormat): string {
+  return RECORD_FORMAT_LABELS[format] ?? 'スマホ用';
+}
+
+/**
+ * Simple smartphone + REC dot icon for vertical (1080x1920) recording button.
+ */
+function RecordSmartphoneIcon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <rect x="6" y="2" width="12" height="20" rx="2.2" />
+      <circle cx="12" cy="10" r="2.6" fill="currentColor" stroke="none" />
+      <line x1="10.5" y1="18.5" x2="13.5" y2="18.5" />
+    </svg>
+  );
+}
+
+/**
+ * Simple PC monitor + REC dot icon for horizontal (1920x1080) recording button.
+ */
+function RecordMonitorIcon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <rect x="2" y="3" width="20" height="13" rx="2" />
+      <circle cx="12" cy="9.5" r="2.6" fill="currentColor" stroke="none" />
+      <path d="M8 20h8" />
+      <path d="M12 16v4" />
+    </svg>
+  );
 }
 
 interface RecordStatusBadgeProps {
   status: RecordStatus;
+  format?: RecordFormat;
   compact?: boolean;
   iconOnly?: boolean;
   recordFile?: string | null;
@@ -53,12 +91,16 @@ interface RecordStatusBadgeProps {
 
 export function RecordStatusBadge({
   status,
+  format = 'vertical',
   compact = false,
   iconOnly = false,
   recordFile = null,
   recordError = null,
 }: RecordStatusBadgeProps) {
-  const label = getRecordStatusLabel(status);
+  const baseLabel = getRecordStatusLabel(status);
+  const showFormatInStatus = status === 'queued' || status === 'recording';
+  const formatLabel = getRecordFormatLabel(format);
+  const displayLabel = showFormatInStatus ? `${baseLabel}（${formatLabel}）` : baseLabel;
 
   const styleByStatus: Record<RecordStatus, string> = {
     none: 'bg-slate-100 text-slate-500 border-slate-200',
@@ -70,10 +112,10 @@ export function RecordStatusBadge({
 
   const tooltip =
     status === 'done' && recordFile
-      ? `${label}: ${recordFile}`
+      ? `${baseLabel}: ${recordFile}`
       : status === 'failed' && recordError
-        ? `${label}: ${recordError}`
-        : label;
+        ? `${baseLabel}: ${recordError}`
+        : displayLabel;
 
   const iconClass = iconOnly ? 'w-3.5 h-3.5 shrink-0' : 'w-3 h-3 shrink-0';
 
@@ -92,12 +134,23 @@ export function RecordStatusBadge({
 
   if (iconOnly) {
     return (
-      <span
-        title={tooltip}
-        aria-label={tooltip}
-        className={`inline-flex items-center justify-center w-7 h-7 border rounded-lg shrink-0 ${styleByStatus[status]}`}
-      >
-        {statusIcon}
+      <span className="inline-flex flex-col items-center gap-0.5 shrink-0">
+        <span
+          title={tooltip}
+          aria-label={tooltip}
+          className={`inline-flex items-center justify-center w-7 h-7 border rounded-lg shrink-0 ${styleByStatus[status]}`}
+        >
+          {statusIcon}
+        </span>
+        {showFormatInStatus && (
+          <span
+            className={`text-[10px] font-semibold leading-none whitespace-nowrap ${
+              status === 'recording' ? 'text-sky-700' : 'text-amber-800'
+            }`}
+          >
+            {format === 'horizontal' ? 'PC' : 'スマホ'}
+          </span>
+        )}
       </span>
     );
   }
@@ -110,7 +163,7 @@ export function RecordStatusBadge({
       } ${styleByStatus[status]}`}
     >
       {status !== 'none' && statusIcon}
-      <span>{label}</span>
+      <span>{displayLabel}</span>
     </span>
   );
 }
@@ -158,22 +211,46 @@ export function RecordStatusDetail({
   return null;
 }
 
-interface RecordQueueButtonProps {
+interface RecordQueueButtonsProps {
   status: RecordStatus;
-  isQueueing?: boolean;
-  onClick: () => void;
+  currentFormat: RecordFormat;
+  queueingFormat?: RecordFormat | null;
+  onQueue: (format: RecordFormat) => void;
   size?: 'sm' | 'md';
   iconOnly?: boolean;
 }
 
-export function RecordQueueButton({
+const FORMAT_OPTIONS: {
+  format: RecordFormat;
+  actionLabel: string;
+  shortName: string;
+  resolutionHint: string;
+}[] = [
+  {
+    format: 'vertical',
+    actionLabel: 'スマホ用で録画',
+    shortName: 'スマホ用',
+    resolutionHint: '1080×1920 縦動画',
+  },
+  {
+    format: 'horizontal',
+    actionLabel: 'PC用で録画',
+    shortName: 'PC用',
+    resolutionHint: '1920×1080 横動画',
+  },
+];
+
+export function RecordQueueButtons({
   status,
-  isQueueing = false,
-  onClick,
+  currentFormat,
+  queueingFormat = null,
+  onQueue,
   size = 'sm',
   iconOnly = false,
-}: RecordQueueButtonProps) {
-  const { label, disabled } = getRecordQueueButtonState(status, isQueueing);
+}: RecordQueueButtonsProps) {
+  const isQueueing = Boolean(queueingFormat);
+  const isLocked = isQueueing || status === 'queued' || status === 'recording';
+  const activeFormat: RecordFormat = queueingFormat ?? currentFormat;
 
   const sizeClass = iconOnly
     ? size === 'md'
@@ -183,33 +260,74 @@ export function RecordQueueButton({
       ? 'px-3 py-2 text-xs gap-1.5'
       : 'px-2.5 py-1.5 text-xs gap-1';
 
-  const colorClass = disabled
-    ? status === 'recording'
-      ? 'bg-sky-50 text-sky-700 border border-sky-200 cursor-not-allowed'
-      : 'bg-slate-100 text-slate-500 border border-slate-200 cursor-not-allowed'
-    : 'bg-rose-600 hover:bg-rose-700 text-white border border-rose-600 cursor-pointer';
-
-  const titleText = disabled
-    ? `${label}（現在の録画状態: ${getRecordStatusLabel(status)}）`
-    : '録画予約（NASワーカーに送信）';
+  const iconSizeClass = iconOnly && size === 'md' ? 'w-4 h-4 shrink-0' : 'w-3.5 h-3.5 shrink-0';
 
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      title={titleText}
-      aria-label={label}
-      className={`inline-flex items-center justify-center font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${sizeClass} ${colorClass}`}
-    >
-      {isQueueing || status === 'recording' ? (
-        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-      ) : status === 'queued' && iconOnly ? (
-        <Clock className="w-3.5 h-3.5 shrink-0" />
-      ) : (
-        <Video className="w-3.5 h-3.5 shrink-0" />
-      )}
-      {!iconOnly && <span>{label}</span>}
-    </button>
+    <div className="inline-flex items-center gap-1 shrink-0">
+      {FORMAT_OPTIONS.map((opt) => {
+        const isActiveLocked = isLocked && activeFormat === opt.format;
+
+        let buttonLabel = opt.actionLabel;
+        if (isActiveLocked) {
+          if (isQueueing) {
+            buttonLabel = `予約中...（${opt.shortName}）`;
+          } else if (status === 'recording') {
+            buttonLabel = `録画中（${opt.shortName}）`;
+          } else {
+            buttonLabel = `予約済み（${opt.shortName}）`;
+          }
+        } else if (isLocked) {
+          buttonLabel = status === 'recording' ? '録画中' : '予約済み';
+        }
+
+        const colorClass = !isLocked
+          ? 'bg-rose-600 hover:bg-rose-700 text-white border border-rose-600 cursor-pointer'
+          : isActiveLocked
+            ? status === 'recording'
+              ? 'bg-sky-50 text-sky-700 border border-sky-300 cursor-not-allowed'
+              : 'bg-amber-50 text-amber-800 border border-amber-300 cursor-not-allowed'
+            : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed';
+
+        const activeFormatLabel = getRecordFormatLabel(activeFormat);
+        const titleText = !isLocked
+          ? `${opt.actionLabel}（${opt.resolutionHint}）`
+          : isQueueing
+            ? `予約中...（${activeFormatLabel}）`
+            : status === 'recording'
+              ? `録画中（${activeFormatLabel}）`
+              : `予約済み（${activeFormatLabel}）`;
+
+        const formatIcon =
+          opt.format === 'vertical' ? (
+            <RecordSmartphoneIcon className={iconSizeClass} />
+          ) : (
+            <RecordMonitorIcon className={iconSizeClass} />
+          );
+
+        const renderedIcon =
+          isActiveLocked && (isQueueing || status === 'recording') ? (
+            <Loader2 className={`${iconSizeClass} animate-spin`} />
+          ) : isActiveLocked && status === 'queued' && !iconOnly ? (
+            <Clock className={iconSizeClass} />
+          ) : (
+            formatIcon
+          );
+
+        return (
+          <button
+            key={opt.format}
+            type="button"
+            onClick={() => onQueue(opt.format)}
+            disabled={isLocked}
+            title={titleText}
+            aria-label={titleText}
+            className={`inline-flex items-center justify-center font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${sizeClass} ${colorClass}`}
+          >
+            {renderedIcon}
+            {!iconOnly && <span>{buttonLabel}</span>}
+          </button>
+        );
+      })}
+    </div>
   );
 }

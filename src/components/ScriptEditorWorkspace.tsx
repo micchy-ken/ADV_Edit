@@ -4,14 +4,20 @@
  */
 
 import React, { useMemo, useRef, useState } from 'react';
-import { EditorDraft, PlayerPlaybackMode, SaveStatus, ScenarioConfig } from '../types';
+import {
+  EditorDraft,
+  PlayerPlaybackMode,
+  RecordFormat,
+  SaveStatus,
+  ScenarioConfig,
+} from '../types';
 import type { PlayerTargetConfig } from '../services/githubScenarioSync';
 import { parseBlogContent } from '../utils/parser';
 import { buildPlayFromHereScript } from '../utils/scriptLines';
 import InsertionPalette, { InsertMode } from './InsertionPalette';
 import ChatScriptComposer from './ChatScriptComposer';
 import {
-  RecordQueueButton,
+  RecordQueueButtons,
   RecordStatusBadge,
   RecordStatusDetail,
 } from './RecordStatusControls';
@@ -41,12 +47,12 @@ interface ScriptEditorWorkspaceProps {
   saveStatus: SaveStatus;
   lastSavedAt: string | null;
   saveError: string | null;
-  isQueueingRecord: boolean;
+  queueingRecordFormat: RecordFormat | null;
   recordQueueError: string | null;
   onUpdateDraft: (patch: Partial<Pick<EditorDraft, 'title' | 'assetId' | 'content'>>) => void;
   onManualSave: () => void;
   onOpenPreview: (override?: PreviewOverride, mode?: PlayerPlaybackMode) => void;
-  onQueueRecording: () => void;
+  onQueueRecording: (format: RecordFormat) => void;
 }
 
 function formatTime(iso: string | null): string {
@@ -69,7 +75,7 @@ export default function ScriptEditorWorkspace({
   saveStatus,
   lastSavedAt,
   saveError,
-  isQueueingRecord,
+  queueingRecordFormat,
   recordQueueError,
   onUpdateDraft,
   onManualSave,
@@ -294,7 +300,11 @@ export default function ScriptEditorWorkspace({
         <div className="px-3 sm:px-6 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap">録画状態</span>
-            <RecordStatusBadge status={draft.recordStatus} compact />
+            <RecordStatusBadge
+              status={draft.recordStatus}
+              format={draft.recordFormat}
+              compact
+            />
             <RecordStatusDetail
               status={draft.recordStatus}
               recordFile={draft.recordFile}
@@ -305,10 +315,11 @@ export default function ScriptEditorWorkspace({
               <span className="text-[11px] text-red-700">{recordQueueError}</span>
             )}
           </div>
-          <RecordQueueButton
+          <RecordQueueButtons
             status={draft.recordStatus}
-            isQueueing={isQueueingRecord}
-            onClick={onQueueRecording}
+            currentFormat={draft.recordFormat}
+            queueingFormat={queueingRecordFormat}
+            onQueue={onQueueRecording}
             size="sm"
           />
         </div>
@@ -418,10 +429,11 @@ export default function ScriptEditorWorkspace({
               <span>シネマ再生</span>
             </button>
 
-            <RecordQueueButton
+            <RecordQueueButtons
               status={draft.recordStatus}
-              isQueueing={isQueueingRecord}
-              onClick={onQueueRecording}
+              currentFormat={draft.recordFormat}
+              queueingFormat={queueingRecordFormat}
+              onQueue={onQueueRecording}
               size="md"
             />
           </div>
@@ -430,7 +442,11 @@ export default function ScriptEditorWorkspace({
         {/* Recording Status Bar (Text Mode) */}
         <div className="px-4 sm:px-6 py-2 bg-slate-50/90 border-b border-slate-200 flex flex-wrap items-center gap-2 text-xs shrink-0">
           <span className="text-slate-500 font-medium whitespace-nowrap">録画状態:</span>
-          <RecordStatusBadge status={draft.recordStatus} compact />
+          <RecordStatusBadge
+            status={draft.recordStatus}
+            format={draft.recordFormat}
+            compact
+          />
           <RecordStatusDetail
             status={draft.recordStatus}
             recordFile={draft.recordFile}

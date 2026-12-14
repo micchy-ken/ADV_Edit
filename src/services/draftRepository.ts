@@ -3,7 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { DocumentRecord, EditorDraft, RecordStatus, ScenarioConfig } from '../types';
+import {
+  DocumentRecord,
+  EditorDraft,
+  RecordFormat,
+  RecordStatus,
+  ScenarioConfig,
+} from '../types';
 import { parseBlogContent } from '../utils/parser';
 
 export const POSTGREST_BASE_URL = 'https://micchy.synology.me:9945';
@@ -135,6 +141,13 @@ function normalizeRecordStatus(value: unknown): RecordStatus {
   return 'none';
 }
 
+function normalizeRecordFormat(value: unknown): RecordFormat {
+  if (value === 'horizontal') {
+    return 'horizontal';
+  }
+  return 'vertical';
+}
+
 function mapDocumentToDraft(
   doc: DocumentRecord,
   scenarios: Record<string, ScenarioConfig>,
@@ -150,6 +163,7 @@ function mapDocumentToDraft(
     updatedAt: doc.updated_at,
     archived: Boolean(doc.archived),
     recordStatus: normalizeRecordStatus(doc.record_status),
+    recordFormat: normalizeRecordFormat(doc.record_format),
     recordFile: typeof doc.record_file === 'string' && doc.record_file.trim() ? doc.record_file : null,
     recordError:
       typeof doc.record_error === 'string' && doc.record_error.trim() ? doc.record_error : null,
@@ -334,8 +348,12 @@ class PostgrestDraftRepository {
     return archived;
   }
 
-  async queueRecording(id: string): Promise<{
+  async queueRecording(
+    id: string,
+    format: RecordFormat
+  ): Promise<{
     recordStatus: RecordStatus;
+    recordFormat: RecordFormat;
     recordError: string | null;
     updatedAt: string;
   }> {
@@ -349,6 +367,7 @@ class PostgrestDraftRepository {
       },
       body: {
         record_status: 'queued',
+        record_format: format,
         record_error: null,
         updated_at: updatedAt,
       },
@@ -357,6 +376,7 @@ class PostgrestDraftRepository {
     if (res.status === 204) {
       return {
         recordStatus: 'queued',
+        recordFormat: format,
         recordError: null,
         updatedAt,
       };
@@ -368,6 +388,7 @@ class PostgrestDraftRepository {
       if (row && row.id) {
         return {
           recordStatus: normalizeRecordStatus(row.record_status ?? 'queued'),
+          recordFormat: normalizeRecordFormat(row.record_format ?? format),
           recordError:
             typeof row.record_error === 'string' && row.record_error.trim()
               ? row.record_error
@@ -381,6 +402,7 @@ class PostgrestDraftRepository {
 
     return {
       recordStatus: 'queued',
+      recordFormat: format,
       recordError: null,
       updatedAt,
     };

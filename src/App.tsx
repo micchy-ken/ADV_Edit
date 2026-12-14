@@ -8,6 +8,7 @@ import {
   AssetSyncState,
   EditorDraft,
   PlayerPlaybackMode,
+  RecordFormat,
   SaveStatus,
   ScenarioConfig,
 } from './types';
@@ -108,7 +109,9 @@ export default function App() {
   const [isLoadingDrafts, setIsLoadingDrafts] = useState<boolean>(false);
   const [isCreatingDraft, setIsCreatingDraft] = useState<boolean>(false);
   const [draftsError, setDraftsError] = useState<string | null>(null);
-  const [queueingRecordIds, setQueueingRecordIds] = useState<Set<string>>(() => new Set());
+  const [queueingRecordFormats, setQueueingRecordFormats] = useState<
+    Record<string, RecordFormat>
+  >({});
   const [recordQueueError, setRecordQueueError] = useState<string | null>(null);
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
   const [view, setView] = useState<AppView>('list');
@@ -522,19 +525,15 @@ export default function App() {
     }
   };
 
-  const handleQueueRecording = async (draftId: string) => {
+  const handleQueueRecording = async (draftId: string, format: RecordFormat) => {
     const target = drafts.find((d) => d.id === draftId);
     if (!target) return;
     if (target.recordStatus === 'queued' || target.recordStatus === 'recording') return;
-    if (queueingRecordIds.has(draftId)) return;
+    if (queueingRecordFormats[draftId]) return;
 
     setDraftsError(null);
     setRecordQueueError(null);
-    setQueueingRecordIds((prev) => {
-      const next = new Set(prev);
-      next.add(draftId);
-      return next;
-    });
+    setQueueingRecordFormats((prev) => ({ ...prev, [draftId]: format }));
 
     try {
       // Ensure any pending unsaved text edits for this document are saved first
@@ -542,7 +541,7 @@ export default function App() {
         await flushPendingSave();
       }
 
-      const result = await draftRepository.queueRecording(draftId);
+      const result = await draftRepository.queueRecording(draftId, format);
       setDrafts((prev) =>
         prev
           .map((d) =>
@@ -550,6 +549,7 @@ export default function App() {
               ? {
                   ...d,
                   recordStatus: result.recordStatus,
+                  recordFormat: result.recordFormat,
                   recordError: result.recordError,
                   updatedAt: result.updatedAt,
                 }
@@ -568,9 +568,9 @@ export default function App() {
         setRecordQueueError(msg);
       }
     } finally {
-      setQueueingRecordIds((prev) => {
-        const next = new Set(prev);
-        next.delete(draftId);
+      setQueueingRecordFormats((prev) => {
+        const next = { ...prev };
+        delete next[draftId];
         return next;
       });
     }
@@ -947,12 +947,12 @@ export default function App() {
             saveStatus={saveStatus}
             lastSavedAt={lastSavedAt}
             saveError={saveError}
-            isQueueingRecord={queueingRecordIds.has(activeDraft.id)}
+            queueingRecordFormat={queueingRecordFormats[activeDraft.id] ?? null}
             recordQueueError={recordQueueError}
             onUpdateDraft={handleUpdateActiveDraft}
             onManualSave={flushPendingSave}
             onOpenPreview={handleOpenPreview}
-            onQueueRecording={() => handleQueueRecording(activeDraft.id)}
+            onQueueRecording={(format) => handleQueueRecording(activeDraft.id, format)}
           />
         ) : (
           <ScenarioListView
@@ -960,7 +960,7 @@ export default function App() {
             activeDraftId={activeDraftId}
             isLoadingDrafts={isLoadingDrafts}
             draftsError={draftsError}
-            queueingRecordIds={queueingRecordIds}
+            queueingRecordFormats={queueingRecordFormats}
             onPlayDraft={handlePlayDraft}
             onOpenDraft={handleOpenDraft}
             onQueueRecording={handleQueueRecording}

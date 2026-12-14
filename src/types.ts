@@ -57,6 +57,7 @@ export interface ParsedScenario {
 }
 
 export type RecordStatus = 'none' | 'queued' | 'recording' | 'done' | 'failed';
+export type RecordFormat = 'vertical' | 'horizontal';
 
 /**
  * Raw row schema returned by PostgREST `documents` table.
@@ -69,6 +70,7 @@ export interface DocumentRecord {
   updated_at: string;
   archived?: boolean | null;
   record_status?: RecordStatus | string | null;
+  record_format?: RecordFormat | string | null;
   record_file?: string | null;
   record_error?: string | null;
   recorded_at?: string | null;
@@ -86,6 +88,7 @@ export interface EditorDraft {
   updatedAt: string;
   archived: boolean;
   recordStatus: RecordStatus;
+  recordFormat: RecordFormat;
   recordFile: string | null;
   recordError: string | null;
   recordedAt: string | null;
