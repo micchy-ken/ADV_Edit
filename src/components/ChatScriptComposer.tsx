@@ -4,12 +4,13 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CharacterConfig, EditorDraft, SaveStatus, ScenarioConfig } from '../types';
+import { CharacterConfig, EditorDraft, ItemConfig, SaveStatus, ScenarioConfig } from '../types';
 import type { PlayerTargetConfig } from '../services/githubScenarioSync';
 import {
   deleteScriptBlock,
   formatCrossAssetToken,
   insertSnippetAtSlot,
+  moveScriptBlockToSlot,
   parseCrossAssetToken,
   parseScriptBlocks,
   replaceScriptBlock,
@@ -92,6 +93,41 @@ function formatTime(iso: string | null): string {
   }
 }
 
+function resolveItemForDisplay(
+  itemToken: string | undefined,
+  contextAssetId: string,
+  scenarios: Record<string, ScenarioConfig>
+): { item: ItemConfig; sourceAssetId: string } | null {
+  if (!itemToken) return null;
+  const parsed = parseCrossAssetToken(itemToken);
+  const targetName = parsed.name;
+  if (!targetName) return null;
+
+  const findInScenario = (sc: ScenarioConfig | undefined): ItemConfig | null => {
+    if (!sc?.items) return null;
+    if (sc.items[targetName]) return sc.items[targetName];
+    for (const cfg of Object.values(sc.items)) {
+      if (cfg.key === targetName || cfg.name === targetName) return cfg;
+    }
+    return null;
+  };
+
+  if (parsed.assetId && scenarios[parsed.assetId]) {
+    const found = findInScenario(scenarios[parsed.assetId]);
+    if (found) return { item: found, sourceAssetId: parsed.assetId };
+  }
+
+  const contextSc = scenarios[contextAssetId];
+  const inContext = findInScenario(contextSc);
+  if (inContext && contextSc) return { item: inContext, sourceAssetId: contextSc.id };
+
+  for (const sc of Object.values(scenarios)) {
+    const found = findInScenario(sc);
+    if (found) return { item: found, sourceAssetId: sc.id };
+  }
+  return null;
+}
+
 function getRegisteredCastAt(
   allBlocks: ScriptBlock[],
   scenarios: Record<string, ScenarioConfig>,
@@ -163,6 +199,11 @@ export default function ChatScriptComposer({
   const [isDraggingBar, setIsDraggingBar] = useState(false);
   const [dragTargetSlot, setDragTargetSlot] = useState<number | null>(null);
   const [dragPointerY, setDragPointerY] = useState<number>(0);
+
+  // Block D&D reordering state
+  const [draggingBlockIndex, setDraggingBlockIndex] = useState<number | null>(null);
+  const [blockDragTargetSlot, setBlockDragTargetSlot] = useState<number | null>(null);
+  const [blockDragPointerY, setBlockDragPointerY] = useState<number>(0);
 
   const defaultBottomSlot = useMemo(() => {
     let slot = blocks.length;
@@ -259,6 +300,31 @@ export default function ChatScriptComposer({
     );
   }, [splittingBlock, scenarios]);
 
+  // Item Image Picker Modal state (editing an existing 【アイテム】 block)
+  const [editingItemLineIndex, setEditingItemLineIndex] = useState<number | null>(null);
+  const [editingItemAssetId, setEditingItemAssetId] = useState<string>('');
+  const [editingItemKey, setEditingItemKey] = useState<string>('');
+
+  const editingItemBlock = useMemo(() => {
+    if (editingItemLineIndex === null) return null;
+    return (
+      blocks.find(
+        (b) => b.startLine === editingItemLineIndex && b.kind === 'item'
+      ) ?? null
+    );
+  }, [blocks, editingItemLineIndex]);
+
+  useEffect(() => {
+    if (!editingItemBlock) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setEditingItemLineIndex(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editingItemBlock]);
+
   const timelineContainerRef = useRef<HTMLDivElement | null>(null);
   const blockRefs = useRef<Array<HTMLDivElement | null>>([]);
   const insertBarRef = useRef<HTMLDivElement | null>(null);
@@ -276,6 +342,22 @@ export default function ChatScriptComposer({
   blocksLengthRef.current = blocks.length;
   const defaultBottomSlotRef = useRef(defaultBottomSlot);
   defaultBottomSlotRef.current = defaultBottomSlot;
+
+  // Refs for window-level block D&D reordering & rAF edge auto-scroll
+  const blockDragActiveRef = useRef(false);
+  const blockDragFromIdxRef = useRef<number | null>(null);
+  const blockDragMinSlotRef = useRef<number>(0);
+  const blockDragMaxSlotRef = useRef<number>(blocks.length);
+  const blockDragPointerIdRef = useRef<number | null>(null);
+  const blockDragPointerYRef = useRef<number>(0);
+  const blockDragTargetSlotRef = useRef<number | null>(null);
+  const blockDragAutoScrollRafRef = useRef<number | null>(null);
+  const blocksRef = useRef(blocks);
+  blocksRef.current = blocks;
+  const draftContentRef = useRef(draft.content);
+  draftContentRef.current = draft.content;
+  const onUpdateDraftRef = useRef(onUpdateDraft);
+  onUpdateDraftRef.current = onUpdateDraft;
 
   // Sync speaker & alternating pair strictly to characters registered in 【登場人物】
   useEffect(() => {
@@ -481,6 +563,227 @@ export default function ChatScriptComposer({
     };
   }, [isDraggingBar]);
 
+  const computeBlockDragSlotFromClientY = (
+    clientY: number,
+    minSlot: number,
+    maxSlot: number
+  ): number => {
+    const len = blocksLengthRef.current;
+    let targetSlot = len;
+    for (let i = 0; i < len; i++) {
+      const el = blockRefs.current[i];
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      const midY = rect.top + rect.height / 2;
+      if (clientY < midY) {
+        targetSlot = i;
+        break;
+      }
+    }
+    return Math.max(minSlot, Math.min(targetSlot, maxSlot));
+  };
+
+  const handleBlockDragPointerDown = (
+    e: React.PointerEvent<HTMLElement>,
+    blockIdx: number
+  ) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const block = blocks[blockIdx];
+    if (!block || block.kind === 'asset') return;
+
+    e.preventDefault();
+    e.stopPropagation();
+
+    // Respect fixed 【アセット】 boundaries so blocks cannot cross over an asset block
+    let minSlot = 0;
+    for (let i = blockIdx - 1; i >= 0; i--) {
+      if (blocks[i]?.kind === 'asset') {
+        minSlot = i + 1;
+        break;
+      }
+    }
+    let maxSlot = blocks.length;
+    for (let i = blockIdx + 1; i < blocks.length; i++) {
+      if (blocks[i]?.kind === 'asset') {
+        maxSlot = i;
+        break;
+      }
+    }
+
+    setSelectedBlockId(null);
+    setEditingBlockId(null);
+
+    blockDragActiveRef.current = true;
+    blockDragFromIdxRef.current = blockIdx;
+    blockDragMinSlotRef.current = minSlot;
+    blockDragMaxSlotRef.current = maxSlot;
+    blockDragPointerIdRef.current = e.pointerId;
+    blockDragPointerYRef.current = e.clientY;
+    blockDragTargetSlotRef.current = blockIdx;
+
+    setBlockDragPointerY(e.clientY);
+    setBlockDragTargetSlot(blockIdx);
+    setDraggingBlockIndex(blockIdx);
+  };
+
+  // Window-level pointer tracking & continuous rAF edge auto-scroll during block D&D
+  useEffect(() => {
+    if (draggingBlockIndex === null) return;
+
+    const prevUserSelect = document.body.style.userSelect;
+    const prevCursor = document.body.style.cursor;
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'grabbing';
+
+    const updateTargetFromY = (clientY: number) => {
+      const nextSlot = computeBlockDragSlotFromClientY(
+        clientY,
+        blockDragMinSlotRef.current,
+        blockDragMaxSlotRef.current
+      );
+      if (nextSlot !== blockDragTargetSlotRef.current) {
+        blockDragTargetSlotRef.current = nextSlot;
+        setBlockDragTargetSlot(nextSlot);
+      }
+    };
+
+    const runAutoScrollFrame = () => {
+      if (!blockDragActiveRef.current) {
+        blockDragAutoScrollRafRef.current = null;
+        return;
+      }
+
+      const container = timelineContainerRef.current;
+      if (container) {
+        const cRect = container.getBoundingClientRect();
+        const y = blockDragPointerYRef.current;
+        const edgeZone = 84;
+        let scrollDelta = 0;
+
+        if (y < cRect.top + edgeZone) {
+          const intensity = Math.min(1.8, (cRect.top + edgeZone - y) / edgeZone);
+          scrollDelta = -Math.max(3, Math.round(intensity * intensity * 14));
+        } else if (y > cRect.bottom - edgeZone) {
+          const intensity = Math.min(1.8, (y - (cRect.bottom - edgeZone)) / edgeZone);
+          scrollDelta = Math.max(3, Math.round(intensity * intensity * 14));
+        }
+
+        if (scrollDelta !== 0) {
+          const beforeTop = container.scrollTop;
+          container.scrollTop += scrollDelta;
+          if (container.scrollTop !== beforeTop) {
+            updateTargetFromY(y);
+          }
+        }
+      }
+
+      blockDragAutoScrollRafRef.current = window.requestAnimationFrame(runAutoScrollFrame);
+    };
+
+    blockDragAutoScrollRafRef.current = window.requestAnimationFrame(runAutoScrollFrame);
+
+    const stopBlockDrag = (commit: boolean) => {
+      if (!blockDragActiveRef.current) return;
+      blockDragActiveRef.current = false;
+      blockDragPointerIdRef.current = null;
+      if (blockDragAutoScrollRafRef.current !== null) {
+        window.cancelAnimationFrame(blockDragAutoScrollRafRef.current);
+        blockDragAutoScrollRafRef.current = null;
+      }
+
+      const fromIdx = blockDragFromIdxRef.current;
+      const finalSlot = blockDragTargetSlotRef.current;
+      blockDragFromIdxRef.current = null;
+
+      if (
+        commit &&
+        fromIdx !== null &&
+        finalSlot !== null &&
+        finalSlot !== fromIdx &&
+        finalSlot !== fromIdx + 1
+      ) {
+        const nextContent = moveScriptBlockToSlot(
+          draftContentRef.current,
+          blocksRef.current,
+          fromIdx,
+          finalSlot
+        );
+        if (nextContent !== draftContentRef.current) {
+          onUpdateDraftRef.current({ content: nextContent });
+        }
+      }
+
+      setDraggingBlockIndex(null);
+      setBlockDragTargetSlot(null);
+    };
+
+    const handleWindowPointerMove = (ev: PointerEvent) => {
+      if (!blockDragActiveRef.current) return;
+      if (
+        blockDragPointerIdRef.current !== null &&
+        ev.pointerId !== blockDragPointerIdRef.current
+      ) {
+        return;
+      }
+      blockDragPointerYRef.current = ev.clientY;
+      setBlockDragPointerY(ev.clientY);
+      updateTargetFromY(ev.clientY);
+    };
+
+    const handleWindowPointerUp = (ev: PointerEvent) => {
+      if (
+        blockDragPointerIdRef.current !== null &&
+        ev.pointerId !== blockDragPointerIdRef.current
+      ) {
+        return;
+      }
+      stopBlockDrag(true);
+    };
+
+    const handleWindowPointerCancel = (ev: PointerEvent) => {
+      if (
+        blockDragPointerIdRef.current !== null &&
+        ev.pointerId !== blockDragPointerIdRef.current
+      ) {
+        return;
+      }
+      stopBlockDrag(false);
+    };
+
+    const handleWindowKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        stopBlockDrag(false);
+      }
+    };
+
+    const preventTouchScroll = (ev: TouchEvent) => {
+      if (blockDragActiveRef.current) {
+        ev.preventDefault();
+      }
+    };
+
+    window.addEventListener('pointermove', handleWindowPointerMove);
+    window.addEventListener('pointerup', handleWindowPointerUp);
+    window.addEventListener('pointercancel', handleWindowPointerCancel);
+    window.addEventListener('keydown', handleWindowKeyDown);
+    window.addEventListener('touchmove', preventTouchScroll, { passive: false });
+
+    return () => {
+      blockDragActiveRef.current = false;
+      if (blockDragAutoScrollRafRef.current !== null) {
+        window.cancelAnimationFrame(blockDragAutoScrollRafRef.current);
+        blockDragAutoScrollRafRef.current = null;
+      }
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = prevCursor;
+      window.removeEventListener('pointermove', handleWindowPointerMove);
+      window.removeEventListener('pointerup', handleWindowPointerUp);
+      window.removeEventListener('pointercancel', handleWindowPointerCancel);
+      window.removeEventListener('keydown', handleWindowKeyDown);
+      window.removeEventListener('touchmove', preventTouchScroll);
+    };
+  }, [draggingBlockIndex]);
+
   const appendSnippet = (snippet: string) => {
     const nextContent = insertSnippetAtSlot(
       draft.content,
@@ -615,11 +918,33 @@ export default function ChatScriptComposer({
 
   const startEditingBlock = (block: ScriptBlock, blockIdx: number) => {
     if (block.kind === 'asset') return;
+    if (block.kind === 'item') {
+      const defaultAssetId = activeAsset?.id || draft.assetId;
+      const resolved = resolveItemForDisplay(
+        block.itemName,
+        block.contextAssetId || defaultAssetId,
+        scenarios
+      );
+      const parsedItem = parseCrossAssetToken(block.itemName || '');
+      const initialAssetId =
+        (parsedItem.assetId && scenarios[parsedItem.assetId] ? parsedItem.assetId : null) ||
+        resolved?.sourceAssetId ||
+        defaultAssetId;
+      setEditingItemAssetId(initialAssetId);
+      setEditingItemKey(block.itemName || resolved?.item.key || '');
+      setEditingBlockId(null);
+      setSelectedBlockId(null);
+      setEditingItemLineIndex(block.startLine);
+      return;
+    }
     setEditingBlockId(block.id);
     if (block.kind === 'dialogue') {
       const castAtBlock = getRegisteredCastAt(blocks, scenarios, draft.assetId, blockIdx);
-      setEditingSpeaker(block.speaker || castAtBlock[0]?.char.key || '');
+      setEditingSpeaker(block.speaker || castAtBlock[0]?.char.key || NARRATION_KEY);
       setEditingText(block.text || '');
+    } else if (block.kind === 'narration') {
+      setEditingSpeaker(NARRATION_KEY);
+      setEditingText(block.text || block.rawText);
     } else if (block.kind === 'title') {
       setEditingSpeaker('');
       setEditingText(block.text || '');
@@ -660,12 +985,31 @@ export default function ChatScriptComposer({
     }
   };
 
+  const handleConfirmItemEdit = (nextKey?: string) => {
+    if (!editingItemBlock) return;
+    const trimmed = (nextKey ?? editingItemKey).trim();
+    if (!trimmed) return;
+    const nextContent = replaceScriptBlock(
+      draft.content,
+      editingItemBlock,
+      `【アイテム】${trimmed}`
+    );
+    onUpdateDraft({ content: nextContent });
+    setEditingItemLineIndex(null);
+  };
+
   const handleSaveBlockEdit = (block: ScriptBlock) => {
     if (block.kind === 'asset') return;
     let updatedRaw = editingText.trim();
-    if (block.kind === 'dialogue') {
-      const spk = editingSpeaker.trim();
-      updatedRaw = spk ? `${spk}: ${editingText.trim()}` : editingText.trim();
+    if (block.kind === 'dialogue' || block.kind === 'narration') {
+      const text = editingText.trim();
+      if (!text) {
+        setEditingBlockId(null);
+        setSelectedBlockId(null);
+        return;
+      }
+      const spk = editingSpeaker === NARRATION_KEY ? '' : editingSpeaker.trim();
+      updatedRaw = spk ? `${spk}: ${text}` : text;
     } else if (block.kind === 'title') {
       updatedRaw = `【タイトル】\n${editingText.trim() || '無題'}`;
     } else if (block.kind === 'scene') {
@@ -688,6 +1032,47 @@ export default function ChatScriptComposer({
     }
     setEditingBlockId(null);
     setSelectedBlockId(null);
+  };
+
+  const renderInlineSpeakerSelect = (blockIdx: number) => {
+    const castAtBlock = getRegisteredCastAt(blocks, scenarios, draft.assetId, blockIdx);
+    const fallbackAssetMembers: ResolvedCastMember[] = assetCharacters.map((c) => ({
+      char: c,
+      sourceAssetId: activeAsset?.id || draft.assetId,
+      isGuest: false,
+      castToken: c.key,
+    }));
+    const speakerOptions =
+      castAtBlock.length > 0
+        ? castAtBlock
+        : activeCastMembers.length > 0
+          ? activeCastMembers
+          : fallbackAssetMembers;
+
+    return (
+      <select
+        value={editingSpeaker}
+        onChange={(e) => setEditingSpeaker(e.target.value)}
+        aria-label="発言者・ナレーションを選択"
+        className="w-full px-2.5 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg bg-white text-slate-900"
+      >
+        <option value={NARRATION_KEY}>ナレーション</option>
+        {editingSpeaker &&
+          editingSpeaker !== NARRATION_KEY &&
+          !speakerOptions.some((m) => m.char.key === editingSpeaker) && (
+            <option value={editingSpeaker}>{editingSpeaker}</option>
+          )}
+        {speakerOptions.map((m) => (
+          <option
+            key={`${m.sourceAssetId}::${m.char.key}`}
+            value={m.char.key}
+          >
+            {m.char.displayName || m.char.key}
+            {m.isGuest ? `（${m.sourceAssetId}）` : ''}
+          </option>
+        ))}
+      </select>
+    );
   };
 
   const handleDeleteBlock = (block: ScriptBlock, blockIdx: number) => {
@@ -977,10 +1362,23 @@ export default function ChatScriptComposer({
             {blocks.map((block, idx) => {
               const isSelected = selectedBlockId === block.id;
               const isEditing = editingBlockId === block.id;
+              const isBeingDragged = draggingBlockIndex === idx;
+              const hasMeaningfulBlockDrop =
+                draggingBlockIndex !== null &&
+                blockDragTargetSlot !== null &&
+                blockDragTargetSlot !== draggingBlockIndex &&
+                blockDragTargetSlot !== draggingBlockIndex + 1;
               const showBarBefore = effectiveInsertSlot === idx;
-              const showDropBefore = isDraggingBar && dragTargetSlot === idx;
+              const showDropBefore =
+                (isDraggingBar && dragTargetSlot === idx) ||
+                (hasMeaningfulBlockDrop && blockDragTargetSlot === idx);
               const showDropAfterLast =
-                isDraggingBar && idx === blocks.length - 1 && dragTargetSlot === blocks.length;
+                (isDraggingBar &&
+                  idx === blocks.length - 1 &&
+                  dragTargetSlot === blocks.length) ||
+                (hasMeaningfulBlockDrop &&
+                  idx === blocks.length - 1 &&
+                  blockDragTargetSlot === blocks.length);
 
               // --- Structural Divider Blocks (Title, Asset, Scene, Cast, Spotlight, Item, End, Continue) ---
               if (block.kind !== 'dialogue' && block.kind !== 'narration') {
@@ -988,6 +1386,10 @@ export default function ChatScriptComposer({
                   block.kind === 'scene'
                     ? resolveSceneImageUrl(block.sceneName, block.contextAssetId, scenarios)
                     : undefined;
+                const itemDisplay =
+                  block.kind === 'item'
+                    ? resolveItemForDisplay(block.itemName, block.contextAssetId, scenarios)
+                    : null;
 
                 return (
                   <React.Fragment key={block.id}>
@@ -996,15 +1398,19 @@ export default function ChatScriptComposer({
                       ref={(el) => {
                         blockRefs.current[idx] = el;
                       }}
-                      className="relative space-y-1.5"
+                      className={`relative space-y-1.5 transition-opacity ${
+                        isBeingDragged ? 'opacity-35' : ''
+                      }`}
                     >
                       {showDropBefore && renderDropIndicator('top')}
                       <div
                         onClick={() => !isEditing && setSelectedBlockId(isSelected ? null : block.id)}
                         className={`mx-auto max-w-xl rounded-xl border px-3.5 py-2.5 transition-colors cursor-pointer ${
-                          isSelected
-                            ? 'bg-white border-teal-700 ring-1 ring-teal-700/20'
-                            : 'bg-white/90 border-slate-200/90 hover:border-slate-300'
+                          isBeingDragged
+                            ? 'bg-teal-50/60 border-dashed border-teal-500'
+                            : isSelected
+                              ? 'bg-white border-teal-700 ring-1 ring-teal-700/20'
+                              : 'bg-white/90 border-slate-200/90 hover:border-slate-300'
                         }`}
                       >
                     {isEditing ? (
@@ -1243,7 +1649,19 @@ export default function ChatScriptComposer({
                         </div>
                       </div>
                     ) : (
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-2.5">
+                        {block.kind !== 'asset' && (
+                          <button
+                            type="button"
+                            onPointerDown={(e) => handleBlockDragPointerDown(e, idx)}
+                            onClick={(e) => e.stopPropagation()}
+                            aria-label="ドラッグしてブロックを移動"
+                            title="ドラッグして移動"
+                            className="p-1 -ml-1 text-slate-300 hover:text-teal-700 hover:bg-slate-100 rounded-md touch-none cursor-grab active:cursor-grabbing shrink-0 transition-colors"
+                          >
+                            <GripVertical className="w-4 h-4" />
+                          </button>
+                        )}
                         {block.kind === 'scene' && sceneThumb && (
                           <div className="w-14 h-9 rounded-md overflow-hidden bg-slate-900 shrink-0">
                             <SafeImage
@@ -1258,6 +1676,16 @@ export default function ChatScriptComposer({
                         )}
                         {block.kind === 'scene' && !sceneThumb && block.sceneName === '白' && (
                           <div className="w-9 h-9 rounded-md bg-white border border-slate-300 shrink-0" />
+                        )}
+                        {block.kind === 'item' && itemDisplay?.item.imageUrl && (
+                          <div className="w-10 h-10 rounded-md overflow-hidden bg-slate-100 border border-slate-200 shrink-0">
+                            <SafeImage
+                              src={itemDisplay.item.imageUrl}
+                              alt={itemDisplay.item.name || block.itemName || 'アイテム'}
+                              fallbackLabel={itemDisplay.item.name || block.itemName}
+                              className="w-full h-full object-contain"
+                            />
+                          </div>
                         )}
 
                         <div className="flex-1 min-w-0">
@@ -1326,9 +1754,18 @@ export default function ChatScriptComposer({
                             <div className="text-xs text-slate-500 text-center">スポット終了</div>
                           )}
                           {block.kind === 'item' && (
-                            <div className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
-                              <Package className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                              <span>アイテム表示: {block.itemName}</span>
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+                                <Package className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                                <span className="truncate">
+                                  アイテム表示: {itemDisplay?.item.name || block.itemName}
+                                </span>
+                              </div>
+                              {itemDisplay && itemDisplay.item.name !== block.itemName && (
+                                <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                                  【アイテム】{block.itemName}
+                                </div>
+                              )}
                             </div>
                           )}
                           {block.kind === 'end' && (
@@ -1453,88 +1890,105 @@ export default function ChatScriptComposer({
               return (
                 <React.Fragment key={block.id}>
                   {showBarBefore && renderInsertBar()}
-                  <div
-                    ref={(el) => {
-                      blockRefs.current[idx] = el;
-                    }}
-                    className="relative space-y-1.5"
-                  >
-                    {showDropBefore && renderDropIndicator('top')}
                     <div
-                      onClick={() => !isEditing && setSelectedBlockId(isSelected ? null : block.id)}
-                      className={`mx-auto max-w-xl rounded-xl px-4 py-2.5 text-sm leading-relaxed border transition-colors cursor-pointer ${
-                        isNarrationOverLimit
-                          ? isSelected
-                            ? 'bg-amber-50 border-amber-600 ring-1 ring-amber-500/30 text-slate-900'
-                            : 'bg-amber-50/90 border-amber-400 text-slate-900 hover:border-amber-500'
-                          : isSelected
-                            ? 'bg-slate-200/80 border-teal-700 text-slate-900'
-                            : 'bg-slate-200/50 border-slate-200 text-slate-700 hover:border-slate-300'
+                      ref={(el) => {
+                        blockRefs.current[idx] = el;
+                      }}
+                      className={`relative space-y-1.5 transition-opacity ${
+                        isBeingDragged ? 'opacity-35' : ''
                       }`}
                     >
-                    {isEditing ? (
-                      <div className="space-y-2" onClick={(e) => e.stopPropagation()}>
-                        <textarea
-                          value={editingText}
-                          onChange={(e) => setEditingText(e.target.value)}
-                          rows={2}
-                          className={`w-full px-2.5 py-1.5 text-sm border rounded-lg text-slate-900 ${
-                            isEditingNarrationOver
-                              ? 'bg-amber-50/70 border-amber-500'
-                              : 'bg-white border-slate-300'
-                          }`}
-                        />
-                        <div className="flex items-center justify-between gap-2">
-                          <span
-                            className={`text-[11px] tabular-nums font-semibold ${
-                              isEditingNarrationOver ? 'text-amber-800' : 'text-slate-500'
+                      {showDropBefore && renderDropIndicator('top')}
+                      <div
+                        onClick={() => !isEditing && setSelectedBlockId(isSelected ? null : block.id)}
+                        className={`mx-auto max-w-xl rounded-xl px-3.5 py-2.5 text-sm leading-relaxed border transition-colors cursor-pointer ${
+                          isBeingDragged
+                            ? 'bg-teal-50/60 border-dashed border-teal-500 text-slate-900'
+                            : isNarrationOverLimit
+                              ? isSelected
+                                ? 'bg-amber-50 border-amber-600 ring-1 ring-amber-500/30 text-slate-900'
+                                : 'bg-amber-50/90 border-amber-400 text-slate-900 hover:border-amber-500'
+                              : isSelected
+                                ? 'bg-slate-200/80 border-teal-700 text-slate-900'
+                                : 'bg-slate-200/50 border-slate-200 text-slate-700 hover:border-slate-300'
+                        }`}
+                      >
+                      {isEditing ? (
+                        <div className="space-y-2" onClick={(e) => e.stopPropagation()}>
+                          {renderInlineSpeakerSelect(idx)}
+                          <textarea
+                            value={editingText}
+                            onChange={(e) => setEditingText(e.target.value)}
+                            rows={2}
+                            className={`w-full px-2.5 py-1.5 text-sm border rounded-lg text-slate-900 ${
+                              isEditingNarrationOver
+                                ? 'bg-amber-50/70 border-amber-500'
+                                : 'bg-white border-slate-300'
                             }`}
-                          >
-                            {editingNarrationCount} / {MESSAGE_LENGTH_WARNING_THRESHOLD}文字
-                            {isEditingNarrationOver && '（超過）'}
-                          </span>
-                          <div className="flex justify-end gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setEditingBlockId(null)}
-                              className="px-3 py-1.5 text-xs text-slate-600 hover:bg-white rounded-lg cursor-pointer"
+                          />
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`text-[11px] tabular-nums font-semibold ${
+                                isEditingNarrationOver ? 'text-amber-800' : 'text-slate-500'
+                              }`}
                             >
-                              キャンセル
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleSaveBlockEdit(block)}
-                              className="px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 rounded-lg cursor-pointer"
-                            >
-                              更新
-                            </button>
+                              {editingNarrationCount} / {MESSAGE_LENGTH_WARNING_THRESHOLD}文字
+                              {isEditingNarrationOver && '（超過）'}
+                            </span>
+                            <div className="flex justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setEditingBlockId(null)}
+                                className="px-3 py-1.5 text-xs text-slate-600 hover:bg-white rounded-lg cursor-pointer"
+                              >
+                                キャンセル
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleSaveBlockEdit(block)}
+                                className="px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 rounded-lg cursor-pointer"
+                              >
+                                更新
+                              </button>
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    ) : (
-                      <>
-                        {isNarrationOverLimit && (
-                          <div className="flex items-center justify-between gap-2 mb-1">
-                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800">
-                              <AlertTriangle className="w-3 h-3 shrink-0" />
-                              <span>{narrationCharCount}文字（80文字超過）</span>
-                            </span>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openSplitModal(block);
-                              }}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold text-amber-900 bg-amber-200/80 hover:bg-amber-300/80 rounded-md transition-colors cursor-pointer shrink-0"
-                            >
-                              <Scissors className="w-3 h-3" />
-                              <span>分割</span>
-                            </button>
+                      ) : (
+                        <div className="flex items-start gap-2">
+                          <button
+                            type="button"
+                            onPointerDown={(e) => handleBlockDragPointerDown(e, idx)}
+                            onClick={(e) => e.stopPropagation()}
+                            aria-label="ドラッグしてナレーションを移動"
+                            title="ドラッグして移動"
+                            className="p-1 -ml-1 mt-0.5 text-slate-400 hover:text-teal-700 hover:bg-white/70 rounded-md touch-none cursor-grab active:cursor-grabbing shrink-0 transition-colors"
+                          >
+                            <GripVertical className="w-4 h-4" />
+                          </button>
+                          <div className="flex-1 min-w-0">
+                            {isNarrationOverLimit && (
+                              <div className="flex items-center justify-between gap-2 mb-1">
+                                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800">
+                                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                                  <span>{narrationCharCount}文字（80文字超過）</span>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openSplitModal(block);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold text-amber-900 bg-amber-200/80 hover:bg-amber-300/80 rounded-md transition-colors cursor-pointer shrink-0"
+                                >
+                                  <Scissors className="w-3 h-3" />
+                                  <span>分割</span>
+                                </button>
+                              </div>
+                            )}
+                            <p className="whitespace-pre-wrap">{block.text}</p>
                           </div>
-                        )}
-                        <p className="whitespace-pre-wrap">{block.text}</p>
-                      </>
-                    )}
+                        </div>
+                      )}
 
                     {isSelected && !isEditing && (
                       <div
@@ -1657,11 +2111,13 @@ export default function ChatScriptComposer({
                   ref={(el) => {
                     blockRefs.current[idx] = el;
                   }}
-                  className="relative space-y-1.5"
+                  className={`relative space-y-1.5 transition-opacity ${
+                    isBeingDragged ? 'opacity-35' : ''
+                  }`}
                 >
                 {showDropBefore && renderDropIndicator('top')}
                 <div
-                  className={`flex items-start gap-2.5 ${
+                  className={`flex items-start gap-2 ${
                     isRight ? 'flex-row-reverse' : 'flex-row'
                   }`}
                 >
@@ -1691,52 +2147,23 @@ export default function ChatScriptComposer({
                   {/* Speech Bubble */}
                   <div
                     onClick={() => !isEditing && setSelectedBlockId(isSelected ? null : block.id)}
-                    className={`max-w-[82%] sm:max-w-[75%] rounded-2xl px-3.5 py-2.5 border transition-colors cursor-pointer ${
-                      isDialogueOverLimit
-                        ? isSelected
-                          ? 'bg-amber-50 border-amber-600 ring-1 ring-amber-500/30'
-                          : 'bg-amber-50/90 border-amber-400 hover:border-amber-500'
-                        : isSelected
-                          ? 'bg-white border-teal-700 ring-1 ring-teal-700/20'
-                          : isRight
-                            ? 'bg-teal-50/70 border-teal-200/80 hover:border-teal-300'
-                            : 'bg-white border-slate-200 hover:border-slate-300'
+                    className={`max-w-[78%] sm:max-w-[73%] rounded-2xl px-3.5 py-2.5 border transition-colors cursor-pointer ${
+                      isBeingDragged
+                        ? 'bg-teal-50/60 border-dashed border-teal-500'
+                        : isDialogueOverLimit
+                          ? isSelected
+                            ? 'bg-amber-50 border-amber-600 ring-1 ring-amber-500/30'
+                            : 'bg-amber-50/90 border-amber-400 hover:border-amber-500'
+                          : isSelected
+                            ? 'bg-white border-teal-700 ring-1 ring-teal-700/20'
+                            : isRight
+                              ? 'bg-teal-50/70 border-teal-200/80 hover:border-teal-300'
+                              : 'bg-white border-slate-200 hover:border-slate-300'
                     }`}
                   >
                     {isEditing ? (
                       <div className="space-y-2 min-w-[220px]" onClick={(e) => e.stopPropagation()}>
-                        {(() => {
-                          const castAtBlock = getRegisteredCastAt(
-                            blocks,
-                            scenarios,
-                            draft.assetId,
-                            idx
-                          );
-                          const speakerOptions =
-                            castAtBlock.length > 0 ? castAtBlock : activeCastMembers;
-                          return (
-                            <select
-                              value={editingSpeaker}
-                              onChange={(e) => setEditingSpeaker(e.target.value)}
-                              aria-label="発言キャラクターを選択"
-                              className="w-full px-2.5 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg bg-white text-slate-900"
-                            >
-                              {!speakerOptions.some((m) => m.char.key === editingSpeaker) &&
-                                editingSpeaker && (
-                                  <option value={editingSpeaker}>{editingSpeaker}</option>
-                                )}
-                              {speakerOptions.map((m) => (
-                                <option
-                                  key={`${m.sourceAssetId}::${m.char.key}`}
-                                  value={m.char.key}
-                                >
-                                  {m.char.displayName || m.char.key}
-                                  {m.isGuest ? `（${m.sourceAssetId}）` : ''}
-                                </option>
-                              ))}
-                            </select>
-                          );
-                        })()}
+                        {renderInlineSpeakerSelect(idx)}
                         <textarea
                           value={editingText}
                           onChange={(e) => setEditingText(e.target.value)}
@@ -1902,6 +2329,20 @@ export default function ChatScriptComposer({
                       </div>
                     )}
                   </div>
+
+                  {/* Dialogue Drag Handle */}
+                  {!isEditing && (
+                    <button
+                      type="button"
+                      onPointerDown={(e) => handleBlockDragPointerDown(e, idx)}
+                      onClick={(e) => e.stopPropagation()}
+                      aria-label="ドラッグしてセリフを移動"
+                      title="ドラッグして移動"
+                      className="self-center p-1.5 text-slate-300 hover:text-teal-700 hover:bg-white/80 rounded-lg touch-none cursor-grab active:cursor-grabbing shrink-0 transition-colors"
+                    >
+                      <GripVertical className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
                 {showDropAfterLast && renderDropIndicator('bottom')}
               </div>
@@ -1943,6 +2384,76 @@ export default function ChatScriptComposer({
           >
             <GripVertical className="w-4 h-4 shrink-0 text-teal-100" />
             <span>{targetLabel}</span>
+          </div>
+        );
+      })()}
+
+      {/* Floating Drag Pill while dragging a script block */}
+      {draggingBlockIndex !== null && blocks[draggingBlockIndex] && (() => {
+        const dragged = blocks[draggingBlockIndex];
+        const containerRect = timelineContainerRef.current?.getBoundingClientRect();
+        const clampedY = containerRect
+          ? Math.max(
+              containerRect.top + 24,
+              Math.min(blockDragPointerY, containerRect.bottom - 24)
+            )
+          : blockDragPointerY;
+        const centerX = containerRect
+          ? containerRect.left + containerRect.width / 2
+          : window.innerWidth / 2;
+
+        const clip = (s: string | undefined, max = 18) => {
+          if (!s) return '';
+          const arr = Array.from(s);
+          return arr.length > max ? `${arr.slice(0, max).join('')}…` : s;
+        };
+
+        let label = '';
+        if (dragged.kind === 'dialogue') {
+          label = `${dragged.speaker}: ${clip(dragged.text)}`;
+        } else if (dragged.kind === 'narration') {
+          label = `ナレ: ${clip(dragged.text)}`;
+        } else if (dragged.kind === 'scene') {
+          label = `シーン: ${dragged.sceneName || ''}`;
+        } else if (dragged.kind === 'cast') {
+          label = `登場人物: ${(dragged.characters || []).join('、')}`;
+        } else if (dragged.kind === 'spotlight') {
+          label = `スポット: ${dragged.speaker || ''}`;
+        } else if (dragged.kind === 'spotlight-end') {
+          label = 'スポット終了';
+        } else if (dragged.kind === 'item') {
+          label = `アイテム: ${dragged.itemName || ''}`;
+        } else if (dragged.kind === 'title') {
+          label = `タイトル: ${clip(dragged.text)}`;
+        } else if (dragged.kind === 'end') {
+          label = `【${dragged.text || 'おわり'}】`;
+        } else if (dragged.kind === 'continue') {
+          label = '【続く】';
+        } else {
+          label = clip(dragged.rawText);
+        }
+
+        const isMoving =
+          blockDragTargetSlot !== null &&
+          blockDragTargetSlot !== draggingBlockIndex &&
+          blockDragTargetSlot !== draggingBlockIndex + 1;
+
+        return (
+          <div
+            style={{
+              left: `${centerX}px`,
+              top: `${clampedY}px`,
+              transform: 'translate(-50%, -50%)',
+            }}
+            className="fixed z-40 pointer-events-none max-w-[82vw] sm:max-w-sm inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900 text-white border border-slate-700 shadow-2xl text-xs font-semibold"
+          >
+            <GripVertical className="w-4 h-4 shrink-0 text-teal-400" />
+            <span className="truncate">{label}</span>
+            {isMoving && (
+              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-teal-600 text-white shrink-0">
+                移動
+              </span>
+            )}
           </div>
         );
       })()}
@@ -2345,6 +2856,171 @@ export default function ChatScriptComposer({
           onConfirmSplit={handleConfirmSplitBlock}
           onClose={closeSplitModal}
         />
+      )}
+
+      {/* Item Image Picker Modal */}
+      {editingItemBlock && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+          onClick={() => setEditingItemLineIndex(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="アイテムを選択"
+        >
+          {(() => {
+            const currentAssetId = activeAsset?.id || draft.assetId;
+            const browseAsset =
+              scenarios[editingItemAssetId] || activeAsset || scenarios[currentAssetId];
+            const browseItems = browseAsset
+              ? Object.values(browseAsset.items || {})
+              : [];
+            const assetsWithItems = Object.values(scenarios).filter(
+              (sc) => sc.id === currentAssetId || Object.keys(sc.items || {}).length > 0
+            );
+            const orderedAssets = [
+              ...assetsWithItems.filter((sc) => sc.id === currentAssetId),
+              ...assetsWithItems.filter((sc) => sc.id !== currentAssetId),
+            ];
+
+            return (
+              <div
+                className="w-full sm:max-w-lg max-h-[85dvh] bg-white rounded-t-3xl sm:rounded-2xl flex flex-col overflow-hidden shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {/* Header */}
+                <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                      <Package className="w-4 h-4 text-teal-700 shrink-0" />
+                      <span>アイテムを選択</span>
+                    </div>
+                    {editingItemKey && (
+                      <div className="text-[11px] font-mono text-teal-800 truncate mt-0.5">
+                        【アイテム】{editingItemKey}
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEditingItemLineIndex(null)}
+                    aria-label="閉じる"
+                    className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Body */}
+                <div className="flex-1 overflow-y-auto p-4 space-y-3">
+                  {orderedAssets.length > 1 && (
+                    <select
+                      value={browseAsset?.id || currentAssetId}
+                      onChange={(e) => setEditingItemAssetId(e.target.value)}
+                      aria-label="アイテム編集の参照アセット"
+                      className="w-full px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg text-slate-900 cursor-pointer"
+                    >
+                      {orderedAssets.map((sc) => {
+                        const count = Object.keys(sc.items || {}).length;
+                        return (
+                          <option key={sc.id} value={sc.id}>
+                            {sc.id}
+                            {sc.id === currentAssetId ? '（現在のアセット）' : '（ゲスト）'}
+                            {` - ${count}件`}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  )}
+
+                  {browseItems.length > 0 ? (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                      {browseItems.map((item) => {
+                        const token = browseAsset
+                          ? formatCrossAssetToken(browseAsset.id, item.key, currentAssetId)
+                          : item.key;
+                        const isChosen =
+                          editingItemKey === token ||
+                          (browseAsset?.id === currentAssetId &&
+                            (editingItemKey === item.key || editingItemKey === item.name));
+
+                        return (
+                          <button
+                            key={`${browseAsset?.id || 'item'}-${item.key}`}
+                            type="button"
+                            onClick={() => setEditingItemKey(token)}
+                            onDoubleClick={() => handleConfirmItemEdit(token)}
+                            className={`text-left rounded-xl border overflow-hidden transition-all cursor-pointer flex flex-col ${
+                              isChosen
+                                ? 'border-teal-700 ring-2 ring-teal-700/25 bg-teal-50/40'
+                                : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/50'
+                            }`}
+                          >
+                            <div className="aspect-[4/3] w-full bg-slate-100 p-1.5 flex items-center justify-center relative overflow-hidden">
+                              <SafeImage
+                                src={item.imageUrl}
+                                alt={item.name}
+                                fallbackLabel={item.name}
+                                className="w-full h-full object-contain"
+                              />
+                              {isChosen && (
+                                <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-teal-700 text-white flex items-center justify-center shadow-xs">
+                                  <Check className="w-3 h-3" />
+                                </span>
+                              )}
+                            </div>
+                            <div className="px-2.5 py-2 border-t border-slate-100">
+                              <div className="text-xs font-semibold text-slate-900 truncate">
+                                {item.name}
+                              </div>
+                              {item.key !== item.name && (
+                                <div className="text-[10px] font-mono text-slate-500 truncate mt-0.5">
+                                  {item.key}
+                                </div>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="py-6 px-4 text-center rounded-xl border border-dashed border-slate-200 bg-slate-50 space-y-3">
+                      <Package className="w-7 h-7 text-slate-300 mx-auto" />
+                      <div className="text-xs text-slate-600">
+                        このアセットに登録されているアイテム画像がありません
+                      </div>
+                      <input
+                        type="text"
+                        value={editingItemKey}
+                        onChange={(e) => setEditingItemKey(e.target.value)}
+                        placeholder="アイテム名を入力"
+                        className="w-full max-w-xs mx-auto block px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-900"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Footer */}
+                <div className="px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setEditingItemLineIndex(null)}
+                    className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-200/70 rounded-lg transition-colors cursor-pointer"
+                  >
+                    キャンセル
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!editingItemKey.trim()}
+                    onClick={() => handleConfirmItemEdit()}
+                    className="px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 disabled:text-slate-500 rounded-lg transition-colors cursor-pointer"
+                  >
+                    このアイテムに変更
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+        </div>
       )}
     </div>
   );

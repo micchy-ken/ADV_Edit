@@ -545,6 +545,57 @@ export function swapAdjacentBlocks(
   return lines.join('\n');
 }
 
+/**
+ * Move a single script block from `fromIndex` to gap `targetSlot` (0..blocks.length)
+ * in the original blocks array, preserving surrounding blank-line hygiene.
+ */
+export function moveScriptBlockToSlot(
+  content: string,
+  blocks: ScriptBlock[],
+  fromIndex: number,
+  targetSlot: number
+): string {
+  if (fromIndex < 0 || fromIndex >= blocks.length) return content;
+  const clampedSlot = Math.max(0, Math.min(targetSlot, blocks.length));
+  if (clampedSlot === fromIndex || clampedSlot === fromIndex + 1) {
+    return content;
+  }
+
+  const lines = content.split(/\r?\n/);
+  const movingBlock = blocks[fromIndex];
+  const moveCount = movingBlock.endLine - movingBlock.startLine + 1;
+  const movingLines = lines.slice(movingBlock.startLine, movingBlock.endLine + 1);
+
+  const anchorLine =
+    clampedSlot < blocks.length
+      ? blocks[clampedSlot].startLine
+      : blocks[blocks.length - 1].endLine + 1;
+
+  // Remove the moving block's lines
+  lines.splice(movingBlock.startLine, moveCount);
+
+  // Adjust destination index after removal
+  let insertAt =
+    anchorLine > movingBlock.endLine ? anchorLine - moveCount : anchorLine;
+  insertAt = Math.max(0, Math.min(insertAt, lines.length));
+
+  // If inserting a dialogue/narration directly before a trailing 【おわり】/【続く】 that has a leading blank line,
+  // step above the blank line so spacing before 【おわり】 stays tidy
+  const targetBlock = clampedSlot < blocks.length ? blocks[clampedSlot] : null;
+  if (
+    targetBlock &&
+    (targetBlock.kind === 'end' || targetBlock.kind === 'continue') &&
+    (movingBlock.kind === 'dialogue' || movingBlock.kind === 'narration') &&
+    insertAt > 0 &&
+    lines[insertAt - 1].trim() === ''
+  ) {
+    insertAt -= 1;
+  }
+
+  lines.splice(insertAt, 0, ...movingLines);
+  return lines.join('\n').replace(/\n{3,}/g, '\n\n');
+}
+
 export interface PlayFromSliceResult {
   content: string;
   startLineNumber: number;
