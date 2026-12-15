@@ -22,6 +22,9 @@ import {
 } from '../utils/scriptLines';
 import SafeImage from './SafeImage';
 import PasteAssignModal from './PasteAssignModal';
+import MessageSplitModal, {
+  MESSAGE_LENGTH_WARNING_THRESHOLD,
+} from './MessageSplitModal';
 import {
   SharedCastSelector,
   SharedSceneInsertPanel,
@@ -29,6 +32,7 @@ import {
   SOLID_COLOR_SCENES,
 } from './SharedInsertPanels';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowLeftRight,
   ArrowUp,
@@ -43,6 +47,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Scissors,
   Send,
   Sparkles,
   Trash2,
@@ -228,6 +233,31 @@ export default function ChatScriptComposer({
   // Bulk Paste & Line-by-Line Assignment Modal state
   const [isPasteModalOpen, setIsPasteModalOpen] = useState(false);
   const [pasteInitialText, setPasteInitialText] = useState('');
+
+  // Enlarged Tap-to-Split Modal state
+  const [splittingLineIndex, setSplittingLineIndex] = useState<number | null>(null);
+  const [splitContinuationNotice, setSplitContinuationNotice] = useState<string | null>(null);
+  const [hasSplitInSession, setHasSplitInSession] = useState(false);
+
+  const splittingBlock = useMemo(() => {
+    if (splittingLineIndex === null) return null;
+    return (
+      blocks.find(
+        (b) =>
+          b.startLine === splittingLineIndex &&
+          (b.kind === 'dialogue' || b.kind === 'narration')
+      ) ?? null
+    );
+  }, [blocks, splittingLineIndex]);
+
+  const splittingSpeakerConfig = useMemo(() => {
+    if (!splittingBlock || splittingBlock.kind !== 'dialogue') return null;
+    return resolveCharacterForDisplay(
+      splittingBlock.speaker,
+      splittingBlock.contextAssetId,
+      scenarios
+    );
+  }, [splittingBlock, scenarios]);
 
   const timelineContainerRef = useRef<HTMLDivElement | null>(null);
   const blockRefs = useRef<Array<HTMLDivElement | null>>([]);
@@ -682,6 +712,71 @@ export default function ChatScriptComposer({
     const nextContent = swapAdjacentBlocks(draft.content, first, second);
     onUpdateDraft({ content: nextContent });
     setSelectedBlockId(null);
+  };
+
+  const openSplitModal = (block: ScriptBlock) => {
+    if (block.kind !== 'dialogue' && block.kind !== 'narration') return;
+    if (Array.from(block.text || '').length < 2) return;
+    setEditingBlockId(null);
+    setSelectedBlockId(null);
+    setSplitContinuationNotice(null);
+    setHasSplitInSession(false);
+    setSplittingLineIndex(block.startLine);
+  };
+
+  const closeSplitModal = () => {
+    setSplittingLineIndex(null);
+    setSplitContinuationNotice(null);
+    setHasSplitInSession(false);
+  };
+
+  const handleConfirmSplitBlock = (part1: string, part2: string) => {
+    if (!splittingBlock) return;
+    const blockIdx = blocks.findIndex((b) => b.startLine === splittingBlock.startLine);
+
+    const line1 =
+      splittingBlock.kind === 'dialogue' && splittingBlock.speaker
+        ? `${splittingBlock.speaker}: ${part1}`
+        : part1;
+    const line2 =
+      splittingBlock.kind === 'dialogue' && splittingBlock.speaker
+        ? `${splittingBlock.speaker}: ${part2}`
+        : part2;
+
+    const nextContent = replaceScriptBlock(
+      draft.content,
+      splittingBlock,
+      `${line1}\n${line2}`
+    );
+    onUpdateDraft({ content: nextContent });
+
+    // Keep custom insertion bar anchored if positioned after the split block
+    if (blockIdx !== -1) {
+      setCustomInsertSlot((prev) => {
+        if (prev === null) return null;
+        return prev > blockIdx ? prev + 1 : prev;
+      });
+    }
+
+    const part1Len = Array.from(part1).length;
+    const part2Len = Array.from(part2).length;
+
+    // If a resulting half is still over 80 chars, seamlessly keep the modal open for further splitting
+    if (part2Len > MESSAGE_LENGTH_WARNING_THRESHOLD) {
+      setSplittingLineIndex(splittingBlock.startLine + 1);
+      setHasSplitInSession(true);
+      setSplitContinuationNotice(
+        `前半（${part1Len}文字）を確定しました。残りの後半（${part2Len}文字）を続けて分割できます。`
+      );
+    } else if (part1Len > MESSAGE_LENGTH_WARNING_THRESHOLD) {
+      setSplittingLineIndex(splittingBlock.startLine);
+      setHasSplitInSession(true);
+      setSplitContinuationNotice(
+        `後半（${part2Len}文字）を確定しました。前半（${part1Len}文字）を続けて分割できます。`
+      );
+    } else {
+      closeSplitModal();
+    }
   };
 
   const toggleCastMember = (key: string) => {
@@ -1347,6 +1442,14 @@ export default function ChatScriptComposer({
 
             // --- Narration Block ---
             if (block.kind === 'narration') {
+              const narrationCharCount = Array.from(block.text || '').length;
+              const isNarrationOverLimit =
+                narrationCharCount > MESSAGE_LENGTH_WARNING_THRESHOLD;
+              const canSplitNarration = narrationCharCount >= 2;
+              const editingNarrationCount = Array.from(editingText).length;
+              const isEditingNarrationOver =
+                editingNarrationCount > MESSAGE_LENGTH_WARNING_THRESHOLD;
+
               return (
                 <React.Fragment key={block.id}>
                   {showBarBefore && renderInsertBar()}
@@ -1360,9 +1463,13 @@ export default function ChatScriptComposer({
                     <div
                       onClick={() => !isEditing && setSelectedBlockId(isSelected ? null : block.id)}
                       className={`mx-auto max-w-xl rounded-xl px-4 py-2.5 text-sm leading-relaxed border transition-colors cursor-pointer ${
-                        isSelected
-                          ? 'bg-slate-200/80 border-teal-700 text-slate-900'
-                          : 'bg-slate-200/50 border-slate-200 text-slate-700 hover:border-slate-300'
+                        isNarrationOverLimit
+                          ? isSelected
+                            ? 'bg-amber-50 border-amber-600 ring-1 ring-amber-500/30 text-slate-900'
+                            : 'bg-amber-50/90 border-amber-400 text-slate-900 hover:border-amber-500'
+                          : isSelected
+                            ? 'bg-slate-200/80 border-teal-700 text-slate-900'
+                            : 'bg-slate-200/50 border-slate-200 text-slate-700 hover:border-slate-300'
                       }`}
                     >
                     {isEditing ? (
@@ -1371,27 +1478,62 @@ export default function ChatScriptComposer({
                           value={editingText}
                           onChange={(e) => setEditingText(e.target.value)}
                           rows={2}
-                          className="w-full px-2.5 py-1.5 text-sm border border-slate-300 rounded-lg bg-white text-slate-900"
+                          className={`w-full px-2.5 py-1.5 text-sm border rounded-lg text-slate-900 ${
+                            isEditingNarrationOver
+                              ? 'bg-amber-50/70 border-amber-500'
+                              : 'bg-white border-slate-300'
+                          }`}
                         />
-                        <div className="flex justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setEditingBlockId(null)}
-                            className="px-3 py-1.5 text-xs text-slate-600 hover:bg-white rounded-lg cursor-pointer"
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`text-[11px] tabular-nums font-semibold ${
+                              isEditingNarrationOver ? 'text-amber-800' : 'text-slate-500'
+                            }`}
                           >
-                            キャンセル
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleSaveBlockEdit(block)}
-                            className="px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 rounded-lg cursor-pointer"
-                          >
-                            更新
-                          </button>
+                            {editingNarrationCount} / {MESSAGE_LENGTH_WARNING_THRESHOLD}文字
+                            {isEditingNarrationOver && '（超過）'}
+                          </span>
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditingBlockId(null)}
+                              className="px-3 py-1.5 text-xs text-slate-600 hover:bg-white rounded-lg cursor-pointer"
+                            >
+                              キャンセル
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSaveBlockEdit(block)}
+                              className="px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 rounded-lg cursor-pointer"
+                            >
+                              更新
+                            </button>
+                          </div>
                         </div>
                       </div>
                     ) : (
-                      <p className="whitespace-pre-wrap">{block.text}</p>
+                      <>
+                        {isNarrationOverLimit && (
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800">
+                              <AlertTriangle className="w-3 h-3 shrink-0" />
+                              <span>{narrationCharCount}文字（80文字超過）</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openSplitModal(block);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold text-amber-900 bg-amber-200/80 hover:bg-amber-300/80 rounded-md transition-colors cursor-pointer shrink-0"
+                            >
+                              <Scissors className="w-3 h-3" />
+                              <span>分割</span>
+                            </button>
+                          </div>
+                        )}
+                        <p className="whitespace-pre-wrap">{block.text}</p>
+                      </>
                     )}
 
                     {isSelected && !isEditing && (
@@ -1410,6 +1552,20 @@ export default function ChatScriptComposer({
                           <Play className="w-3 h-3 fill-current" />
                           <span>ここから再生</span>
                         </button>
+                        {canSplitNarration && (
+                          <button
+                            type="button"
+                            onClick={() => openSplitModal(block)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg cursor-pointer ${
+                              isNarrationOverLimit
+                                ? 'bg-amber-600 hover:bg-amber-700 text-white'
+                                : 'text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200'
+                            }`}
+                          >
+                            <Scissors className="w-3.5 h-3.5" />
+                            <span>分割</span>
+                          </button>
+                        )}
                         {idx >= minInsertSlot && (
                           <button
                             type="button"
@@ -1486,6 +1642,13 @@ export default function ChatScriptComposer({
               scenarios
             );
             const isRight = charCfg?.position === 'right';
+            const dialogueCharCount = Array.from(block.text || '').length;
+            const isDialogueOverLimit =
+              dialogueCharCount > MESSAGE_LENGTH_WARNING_THRESHOLD;
+            const canSplitDialogue = dialogueCharCount >= 2;
+            const editingDialogueCount = Array.from(editingText).length;
+            const isEditingDialogueOver =
+              editingDialogueCount > MESSAGE_LENGTH_WARNING_THRESHOLD;
 
             return (
               <React.Fragment key={block.id}>
@@ -1529,11 +1692,15 @@ export default function ChatScriptComposer({
                   <div
                     onClick={() => !isEditing && setSelectedBlockId(isSelected ? null : block.id)}
                     className={`max-w-[82%] sm:max-w-[75%] rounded-2xl px-3.5 py-2.5 border transition-colors cursor-pointer ${
-                      isSelected
-                        ? 'bg-white border-teal-700 ring-1 ring-teal-700/20'
-                        : isRight
-                          ? 'bg-teal-50/70 border-teal-200/80 hover:border-teal-300'
-                          : 'bg-white border-slate-200 hover:border-slate-300'
+                      isDialogueOverLimit
+                        ? isSelected
+                          ? 'bg-amber-50 border-amber-600 ring-1 ring-amber-500/30'
+                          : 'bg-amber-50/90 border-amber-400 hover:border-amber-500'
+                        : isSelected
+                          ? 'bg-white border-teal-700 ring-1 ring-teal-700/20'
+                          : isRight
+                            ? 'bg-teal-50/70 border-teal-200/80 hover:border-teal-300'
+                            : 'bg-white border-slate-200 hover:border-slate-300'
                     }`}
                   >
                     {isEditing ? (
@@ -1574,36 +1741,67 @@ export default function ChatScriptComposer({
                           value={editingText}
                           onChange={(e) => setEditingText(e.target.value)}
                           rows={2}
-                          className="w-full px-2.5 py-1.5 text-sm border border-slate-300 rounded-lg bg-white text-slate-900"
+                          className={`w-full px-2.5 py-1.5 text-sm border rounded-lg text-slate-900 ${
+                            isEditingDialogueOver
+                              ? 'bg-amber-50/70 border-amber-500'
+                              : 'bg-white border-slate-300'
+                          }`}
                         />
-                        <div className="flex justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setEditingBlockId(null)}
-                            className="px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`text-[11px] tabular-nums font-semibold ${
+                              isEditingDialogueOver ? 'text-amber-800' : 'text-slate-500'
+                            }`}
                           >
-                            キャンセル
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleSaveBlockEdit(block)}
-                            className="px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 rounded-lg cursor-pointer"
-                          >
-                            更新
-                          </button>
+                            {editingDialogueCount} / {MESSAGE_LENGTH_WARNING_THRESHOLD}文字
+                            {isEditingDialogueOver && '（超過）'}
+                          </span>
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditingBlockId(null)}
+                              className="px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
+                            >
+                              キャンセル
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSaveBlockEdit(block)}
+                              className="px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 rounded-lg cursor-pointer"
+                            >
+                              更新
+                            </button>
+                          </div>
                         </div>
                       </div>
                     ) : (
                       <>
-                        <div className="flex items-center gap-1.5 mb-0.5">
-                          <span
-                            className="w-2 h-2 rounded-full shrink-0"
-                            style={{ backgroundColor: charCfg?.color || '#64748b' }}
-                            aria-hidden="true"
-                          />
-                          <span className="text-xs font-bold text-slate-700">
-                            {block.speaker}
-                          </span>
+                        <div className="flex items-center justify-between gap-2 mb-0.5">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: charCfg?.color || '#64748b' }}
+                              aria-hidden="true"
+                            />
+                            <span className="text-xs font-bold text-slate-700 truncate">
+                              {block.speaker}
+                            </span>
+                          </div>
+                          {isDialogueOverLimit && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openSplitModal(block);
+                              }}
+                              title="80文字を超えています。タップして分割"
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 bg-amber-200/80 hover:bg-amber-300/80 rounded-md transition-colors cursor-pointer shrink-0 tabular-nums"
+                            >
+                              <AlertTriangle className="w-3 h-3 shrink-0" />
+                              <span>{dialogueCharCount}文字</span>
+                              <Scissors className="w-3 h-3 shrink-0" />
+                            </button>
+                          )}
                         </div>
                         <p className="text-sm leading-relaxed text-slate-900 whitespace-pre-wrap break-words">
                           {block.text}
@@ -1627,6 +1825,20 @@ export default function ChatScriptComposer({
                           <Play className="w-3 h-3 fill-current" />
                           <span>ここから再生</span>
                         </button>
+                        {canSplitDialogue && (
+                          <button
+                            type="button"
+                            onClick={() => openSplitModal(block)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg cursor-pointer ${
+                              isDialogueOverLimit
+                                ? 'bg-amber-600 hover:bg-amber-700 text-white'
+                                : 'text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200'
+                            }`}
+                          >
+                            <Scissors className="w-3.5 h-3.5" />
+                            <span>分割</span>
+                          </button>
+                        )}
                         {idx >= minInsertSlot && (
                           <button
                             type="button"
@@ -1860,6 +2072,26 @@ export default function ChatScriptComposer({
             </div>
 
             <div className="flex items-center gap-2 shrink-0 tabular-nums">
+              {(() => {
+                const inputCharCount = Array.from(messageText.trim()).length;
+                if (inputCharCount === 0) return null;
+                const isOver = inputCharCount > MESSAGE_LENGTH_WARNING_THRESHOLD;
+                return (
+                  <span
+                    className={`inline-flex items-center gap-1 font-semibold ${
+                      isOver
+                        ? 'px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-300'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    {isOver && <AlertTriangle className="w-3 h-3 shrink-0" />}
+                    <span>
+                      {inputCharCount}/{MESSAGE_LENGTH_WARNING_THRESHOLD}文字
+                      {isOver && '（超過）'}
+                    </span>
+                  </span>
+                );
+              })()}
               {!isAtDefaultBottom && (
                 <div className="inline-flex items-center gap-1.5 text-teal-800 font-semibold">
                   <button
@@ -1946,7 +2178,11 @@ export default function ChatScriptComposer({
                     ? 'ナレーションを入力...'
                     : `${activeSpeakerConfig?.displayName || selectedSpeaker} のセリフを入力...`
                 }
-                className="w-full min-h-[44px] max-h-28 px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-xl text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-teal-700 resize-none leading-snug"
+                className={`w-full min-h-[44px] max-h-28 px-3.5 py-2.5 text-sm border rounded-xl text-slate-900 placeholder:text-slate-400 resize-none leading-snug transition-colors ${
+                  Array.from(messageText.trim()).length > MESSAGE_LENGTH_WARNING_THRESHOLD
+                    ? 'bg-amber-50 border-amber-500 focus:bg-amber-50/70 focus:border-amber-600'
+                    : 'bg-slate-50 border-slate-300 focus:bg-white focus:border-teal-700'
+                }`}
               />
             </div>
 
@@ -2095,6 +2331,21 @@ export default function ChatScriptComposer({
         }}
         onConfirmInsert={handleConfirmBulkPaste}
       />
+
+      {/* Enlarged Tap-to-Split Message Modal */}
+      {splittingBlock && (splittingBlock.kind === 'dialogue' || splittingBlock.kind === 'narration') && (
+        <MessageSplitModal
+          isOpen={Boolean(splittingBlock)}
+          kind={splittingBlock.kind}
+          speaker={splittingBlock.speaker}
+          speakerConfig={splittingSpeakerConfig}
+          text={splittingBlock.text || ''}
+          continuationNotice={splitContinuationNotice}
+          hasSplitAtLeastOnce={hasSplitInSession}
+          onConfirmSplit={handleConfirmSplitBlock}
+          onClose={closeSplitModal}
+        />
+      )}
     </div>
   );
 }
