@@ -3,11 +3,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { EditorDraft, PlayerPlaybackMode, RecordFormat } from '../types';
 import {
   RecordQueueButtons,
   RecordStatusBadge,
+  RecordStatusDetail,
 } from './RecordStatusControls';
 import {
   Archive,
@@ -17,11 +18,14 @@ import {
   ArrowUpDown,
   FileText,
   Film,
+  FolderOpen,
+  Info,
   Play,
   Plus,
   RefreshCw,
   Search,
   Trash2,
+  X,
 } from 'lucide-react';
 
 type ListScope = 'active' | 'archived';
@@ -78,11 +82,38 @@ export default function ScenarioListView({
   const [assetFilter, setAssetFilter] = useState<string>('ALL');
   const [sortKey, setSortKey] = useState<SortKey>('updatedAt');
   const [sortDir, setSortDir] = useState<SortDirection>('desc');
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [infoDraftId, setInfoDraftId] = useState<string | null>(null);
+  const [confirmDeleteInPopup, setConfirmDeleteInPopup] = useState(false);
   const [lastArchivedInfo, setLastArchivedInfo] = useState<{
     id: string;
     title: string;
   } | null>(null);
+
+  const infoDraft = useMemo(
+    () => (infoDraftId ? drafts.find((d) => d.id === infoDraftId) ?? null : null),
+    [drafts, infoDraftId]
+  );
+
+  const closeInfoPopup = () => {
+    setInfoDraftId(null);
+    setConfirmDeleteInPopup(false);
+  };
+
+  const openInfoPopup = (draftId: string) => {
+    setInfoDraftId(draftId);
+    setConfirmDeleteInPopup(false);
+  };
+
+  useEffect(() => {
+    if (!infoDraft) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        closeInfoPopup();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [infoDraft]);
 
   const activeCount = useMemo(
     () => drafts.filter((d) => !d.archived).length,
@@ -152,7 +183,6 @@ export default function ScenarioListView({
   };
 
   const handleArchiveClick = async (draft: EditorDraft) => {
-    setConfirmDeleteId(null);
     const ok = await onToggleArchive(draft.id, true);
     if (ok !== false) {
       setLastArchivedInfo({ id: draft.id, title: draft.title });
@@ -160,7 +190,6 @@ export default function ScenarioListView({
   };
 
   const handleRestoreClick = async (draftId: string) => {
-    setConfirmDeleteId(null);
     const ok = await onToggleArchive(draftId, false);
     if (ok !== false && lastArchivedInfo?.id === draftId) {
       setLastArchivedInfo(null);
@@ -215,7 +244,7 @@ export default function ScenarioListView({
             aria-selected={scope === 'active'}
             onClick={() => {
               setScope('active');
-              setConfirmDeleteId(null);
+              closeInfoPopup();
             }}
             className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
               scope === 'active'
@@ -234,7 +263,7 @@ export default function ScenarioListView({
             aria-selected={scope === 'archived'}
             onClick={() => {
               setScope('archived');
-              setConfirmDeleteId(null);
+              closeInfoPopup();
               setLastArchivedInfo(null);
             }}
             className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
@@ -445,14 +474,13 @@ export default function ScenarioListView({
               <tbody className="divide-y divide-slate-200 text-sm">
                 {visibleDrafts.map((draft) => {
                   const isCurrent = draft.id === activeDraftId;
-                  const isConfirmingDelete = confirmDeleteId === draft.id;
 
                   return (
                     <tr
                       key={draft.id}
                       className="hover:bg-slate-50/80 transition-colors"
                     >
-                      <td className="py-3.5 pl-5 pr-3 text-xs font-medium text-slate-600 whitespace-nowrap">
+                      <td className="py-3.5 pl-5 pr-3 text-sm font-medium text-slate-700 whitespace-nowrap">
                         {draft.assetId}
                       </td>
                       <td className="py-3.5 px-2.5 max-w-[260px]">
@@ -495,99 +523,66 @@ export default function ScenarioListView({
                         {formatFullDateTime(draft.updatedAt)}
                       </td>
                       <td className="py-3.5 pl-3 pr-5 text-right whitespace-nowrap">
-                        {isConfirmingDelete ? (
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setConfirmDeleteId(null);
-                                if (lastArchivedInfo?.id === draft.id) {
-                                  setLastArchivedInfo(null);
-                                }
-                                onDeleteDraft(draft.id);
-                              }}
-                              className="px-2.5 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg cursor-pointer"
-                            >
-                              削除確定
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="px-2 py-1.5 text-xs text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
-                            >
-                              中止
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => onPlayDraft(draft.id, 'standard')}
-                              title="本番環境で再生"
-                              aria-label={`${draft.title} を再生`}
-                              className="inline-flex items-center justify-center p-1.5 text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer"
-                            >
-                              <Play className="w-3.5 h-3.5 fill-current" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onPlayDraft(draft.id, 'cinema')}
-                              title="シネマモードで再生 (?mode=cinema)"
-                              aria-label={`${draft.title} をシネマモードで再生`}
-                              className="inline-flex items-center justify-center p-1.5 text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-                            >
-                              <Film className="w-3.5 h-3.5" />
-                            </button>
-                            <RecordQueueButtons
-                              status={draft.recordStatus}
-                              currentFormat={draft.recordFormat}
-                              queueingFormat={queueingRecordFormats[draft.id] ?? null}
-                              onQueue={(format) => onQueueRecording(draft.id, format)}
-                              size="sm"
-                              iconOnly
-                            />
-                            <button
-                              type="button"
-                              onClick={() => onOpenDraft(draft.id)}
-                              className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
-                            >
-                              開く
-                            </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onPlayDraft(draft.id, 'standard')}
+                            title="本番環境で再生"
+                            aria-label={`${draft.title} を再生`}
+                            className="inline-flex items-center justify-center p-1.5 text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer"
+                          >
+                            <Play className="w-3.5 h-3.5 fill-current" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onPlayDraft(draft.id, 'cinema')}
+                            title="シネマモードで再生 (?mode=cinema)"
+                            aria-label={`${draft.title} をシネマモードで再生`}
+                            className="inline-flex items-center justify-center p-1.5 text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                          >
+                            <Film className="w-3.5 h-3.5" />
+                          </button>
+                          <RecordQueueButtons
+                            status={draft.recordStatus}
+                            currentFormat={draft.recordFormat}
+                            queueingFormat={queueingRecordFormats[draft.id] ?? null}
+                            onQueue={(format) => onQueueRecording(draft.id, format)}
+                            size="sm"
+                            iconOnly
+                          />
 
-                            {scope === 'active' ? (
-                              <button
-                                type="button"
-                                onClick={() => handleArchiveClick(draft)}
-                                title="アーカイブへ移動"
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
-                              >
-                                <Archive className="w-3.5 h-3.5" />
-                                <span>アーカイブ</span>
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => handleRestoreClick(draft.id)}
-                                title="一覧へ戻す"
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-lg hover:bg-teal-100 transition-colors cursor-pointer"
-                              >
-                                <ArchiveRestore className="w-3.5 h-3.5" />
-                                <span>復元</span>
-                              </button>
-                            )}
-
+                          {scope === 'active' ? (
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteId(draft.id)}
-                              aria-label={`${draft.title} を削除`}
-                              title="削除"
-                              className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-slate-500 bg-white border border-slate-200 hover:text-red-700 hover:bg-red-50 hover:border-red-200 rounded-lg transition-colors cursor-pointer"
+                              onClick={() => handleArchiveClick(draft)}
+                              title="アーカイブへ移動"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              <span className="hidden xl:inline">削除</span>
+                              <Archive className="w-3.5 h-3.5" />
+                              <span>アーカイブ</span>
                             </button>
-                          </div>
-                        )}
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleRestoreClick(draft.id)}
+                              title="一覧へ戻す"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-lg hover:bg-teal-100 transition-colors cursor-pointer"
+                            >
+                              <ArchiveRestore className="w-3.5 h-3.5" />
+                              <span>復元</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => openInfoPopup(draft.id)}
+                            title="詳細・開く・削除"
+                            aria-label={`${draft.title} の詳細と操作を開く`}
+                            className="inline-flex items-center justify-center p-1.5 text-slate-600 bg-white border border-slate-200 hover:text-teal-800 hover:bg-teal-50 hover:border-teal-300 rounded-lg transition-colors cursor-pointer"
+                          >
+                            <Info className="w-4 h-4" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -600,7 +595,6 @@ export default function ScenarioListView({
           <div className="md:hidden divide-y divide-slate-200">
             {visibleDrafts.map((draft) => {
               const isCurrent = draft.id === activeDraftId;
-              const isConfirmingDelete = confirmDeleteId === draft.id;
 
               return (
                 <div key={draft.id} className="p-4 space-y-2.5">
@@ -610,11 +604,11 @@ export default function ScenarioListView({
                       onClick={() => onOpenDraft(draft.id)}
                       className="flex-1 min-w-0 text-left cursor-pointer"
                     >
-                      <div className="text-xs font-medium text-slate-500 truncate">
+                      <div className="text-xs font-semibold text-slate-600 truncate">
                         {draft.assetId}
                       </div>
                       <div className="flex items-center gap-2 mt-0.5">
-                        <span className="text-sm font-bold text-slate-900 truncate">
+                        <span className="text-base font-bold text-slate-900 truncate">
                           {draft.title}
                         </span>
                         {isCurrent && (
@@ -636,13 +630,13 @@ export default function ScenarioListView({
                   {draft.recordStatus === 'failed' && draft.recordError && (
                     <p
                       title={draft.recordError}
-                      className="text-[11px] text-red-700 break-words line-clamp-2"
+                      className="text-xs text-red-700 break-words line-clamp-2"
                     >
                       録画失敗: {draft.recordError}
                     </p>
                   )}
 
-                  <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-500 tabular-nums">
+                  <div className="grid grid-cols-2 gap-2 text-xs text-slate-500 tabular-nums">
                     <div>
                       <span className="text-slate-400">作成: </span>
                       <span>{formatFullDateTime(draft.createdAt)}</span>
@@ -654,99 +648,200 @@ export default function ScenarioListView({
                   </div>
 
                   <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-                    {isConfirmingDelete ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setConfirmDeleteId(null);
-                            if (lastArchivedInfo?.id === draft.id) {
-                              setLastArchivedInfo(null);
-                            }
-                            onDeleteDraft(draft.id);
-                          }}
-                          className="px-3 py-2 text-xs font-semibold text-white bg-red-600 rounded-lg cursor-pointer"
-                        >
-                          完全に削除
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="px-3 py-2 text-xs text-slate-600 bg-slate-100 rounded-lg cursor-pointer"
-                        >
-                          キャンセル
-                        </button>
-                      </>
+                    <button
+                      type="button"
+                      onClick={() => onPlayDraft(draft.id, 'standard')}
+                      title="本番環境で再生"
+                      aria-label={`${draft.title} を再生`}
+                      className="inline-flex items-center justify-center p-2 text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+                    >
+                      <Play className="w-4 h-4 fill-current" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onPlayDraft(draft.id, 'cinema')}
+                      title="シネマモードで再生 (?mode=cinema)"
+                      aria-label={`${draft.title} をシネマモードで再生`}
+                      className="inline-flex items-center justify-center p-2 text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
+                    >
+                      <Film className="w-4 h-4" />
+                    </button>
+                    <RecordQueueButtons
+                      status={draft.recordStatus}
+                      currentFormat={draft.recordFormat}
+                      queueingFormat={queueingRecordFormats[draft.id] ?? null}
+                      onQueue={(format) => onQueueRecording(draft.id, format)}
+                      size="md"
+                      iconOnly
+                    />
+                    {scope === 'active' ? (
+                      <button
+                        type="button"
+                        onClick={() => handleArchiveClick(draft)}
+                        className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+                      >
+                        <Archive className="w-3.5 h-3.5" />
+                        <span>アーカイブ</span>
+                      </button>
                     ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => onPlayDraft(draft.id, 'standard')}
-                          title="本番環境で再生"
-                          aria-label={`${draft.title} を再生`}
-                          className="inline-flex items-center justify-center p-2 text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
-                        >
-                          <Play className="w-4 h-4 fill-current" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onPlayDraft(draft.id, 'cinema')}
-                          title="シネマモードで再生 (?mode=cinema)"
-                          aria-label={`${draft.title} をシネマモードで再生`}
-                          className="inline-flex items-center justify-center p-2 text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
-                        >
-                          <Film className="w-4 h-4" />
-                        </button>
-                        <RecordQueueButtons
-                          status={draft.recordStatus}
-                          currentFormat={draft.recordFormat}
-                          queueingFormat={queueingRecordFormats[draft.id] ?? null}
-                          onQueue={(format) => onQueueRecording(draft.id, format)}
-                          size="md"
-                          iconOnly
-                        />
-                        <button
-                          type="button"
-                          onClick={() => onOpenDraft(draft.id)}
-                          className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
-                        >
-                          開く
-                        </button>
-                        {scope === 'active' ? (
-                          <button
-                            type="button"
-                            onClick={() => handleArchiveClick(draft)}
-                            className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
-                          >
-                            <Archive className="w-3.5 h-3.5" />
-                            <span>アーカイブ</span>
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleRestoreClick(draft.id)}
-                            className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-teal-800 bg-teal-50 border border-teal-200 rounded-lg cursor-pointer"
-                          >
-                            <ArchiveRestore className="w-3.5 h-3.5" />
-                            <span>一覧へ戻す</span>
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(draft.id)}
-                          aria-label={`${draft.title} を削除`}
-                          title="削除"
-                          className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-slate-500 bg-white border border-slate-200 hover:text-red-700 hover:bg-red-50 hover:border-red-200 rounded-lg cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>削除</span>
-                        </button>
-                      </>
+                      <button
+                        type="button"
+                        onClick={() => handleRestoreClick(draft.id)}
+                        className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-teal-800 bg-teal-50 border border-teal-200 rounded-lg cursor-pointer"
+                      >
+                        <ArchiveRestore className="w-3.5 h-3.5" />
+                        <span>一覧へ戻す</span>
+                      </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => openInfoPopup(draft.id)}
+                      title="詳細・開く・削除"
+                      aria-label={`${draft.title} の詳細と操作を開く`}
+                      className="inline-flex items-center justify-center p-2 text-slate-600 bg-white border border-slate-200 hover:text-teal-800 hover:bg-teal-50 hover:border-teal-300 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <Info className="w-4 h-4" />
+                    </button>
                   </div>
                 </div>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {/* Scenario Info & Actions Popup Modal */}
+      {infoDraft && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+          onClick={closeInfoPopup}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${infoDraft.title} の詳細と操作`}
+        >
+          <div
+            className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header & Info */}
+            <div className="px-5 pt-5 pb-4 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-bold text-teal-900 bg-teal-50 border border-teal-200 px-3 py-1 rounded-lg">
+                      {infoDraft.assetId}
+                    </span>
+                    {infoDraft.id === activeDraftId && (
+                      <span className="text-xs font-semibold text-teal-700">編集中</span>
+                    )}
+                  </div>
+                  <h2 className="text-lg sm:text-xl font-bold text-slate-900 leading-snug break-words">
+                    {infoDraft.title}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeInfoPopup}
+                  aria-label="閉じる"
+                  className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer shrink-0"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <dl className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5 text-sm">
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="text-slate-500 font-medium">作成日時</dt>
+                  <dd className="text-slate-900 font-semibold tabular-nums">
+                    {formatFullDateTime(infoDraft.createdAt)}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="text-slate-500 font-medium">更新日時</dt>
+                  <dd className="text-slate-900 font-semibold tabular-nums">
+                    {formatFullDateTime(infoDraft.updatedAt)}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="text-slate-500 font-medium">録画状態</dt>
+                  <dd>
+                    <RecordStatusBadge
+                      status={infoDraft.recordStatus}
+                      format={infoDraft.recordFormat}
+                      recordFile={infoDraft.recordFile}
+                      recordError={infoDraft.recordError}
+                    />
+                  </dd>
+                </div>
+                {(infoDraft.recordStatus === 'done' || infoDraft.recordStatus === 'failed') && (
+                  <div className="pt-1 border-t border-slate-200">
+                    <RecordStatusDetail
+                      status={infoDraft.recordStatus}
+                      recordFile={infoDraft.recordFile}
+                      recordError={infoDraft.recordError}
+                    />
+                  </div>
+                )}
+              </dl>
+            </div>
+
+            {/* Single-Row Simple Actions: Open & Delete */}
+            <div className="px-5 py-4 bg-slate-50 border-t border-slate-200">
+              {confirmDeleteInPopup ? (
+                <div className="space-y-2.5">
+                  <p className="text-xs font-semibold text-red-800 text-center">
+                    完全に削除しますか？（取り消せません）
+                  </p>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteInPopup(false)}
+                      className="inline-flex items-center justify-center px-4 py-2.5 text-sm font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+                    >
+                      キャンセル
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetId = infoDraft.id;
+                        if (lastArchivedInfo?.id === targetId) {
+                          setLastArchivedInfo(null);
+                        }
+                        closeInfoPopup();
+                        onDeleteDraft(targetId);
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-white bg-red-600 hover:bg-red-700 rounded-xl transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      <span>削除確定</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetId = infoDraft.id;
+                      closeInfoPopup();
+                      onOpenDraft(targetId);
+                    }}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+                  >
+                    <FolderOpen className="w-4 h-4" />
+                    <span>開く</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteInPopup(true)}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-red-700 bg-white border border-red-200 hover:bg-red-50 rounded-xl transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>削除</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
