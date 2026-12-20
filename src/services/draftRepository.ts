@@ -7,6 +7,7 @@ import {
   DocumentRecord,
   EditorDraft,
   RecordFormat,
+  RecordQueueOptions,
   RecordStatus,
   ScenarioConfig,
 } from '../types';
@@ -278,6 +279,8 @@ async function postgrestFetch(
 }
 
 class PostgrestDraftRepository {
+  private discoveredDocumentColumns = new Set<string>();
+
   async list(
     scenarios: Record<string, ScenarioConfig>,
     accessKeyOverride?: string
@@ -288,6 +291,10 @@ class PostgrestDraftRepository {
     });
     const rows = (await res.json()) as DocumentRecord[];
     if (!Array.isArray(rows)) return [];
+
+    if (rows.length > 0 && rows[0] && typeof rows[0] === 'object') {
+      this.discoveredDocumentColumns = new Set(Object.keys(rows[0]));
+    }
 
     return rows.map((row) => mapDocumentToDraft(row, scenarios));
   }
@@ -389,7 +396,8 @@ class PostgrestDraftRepository {
 
   async queueRecording(
     id: string,
-    format: RecordFormat
+    format: RecordFormat,
+    options?: RecordQueueOptions
   ): Promise<{
     recordStatus: RecordStatus;
     recordFormat: RecordFormat;
@@ -399,17 +407,44 @@ class PostgrestDraftRepository {
     const encodedId = assertValidDocumentId(id);
     const updatedAt = new Date().toISOString();
 
+    const body: Record<string, unknown> = {
+      record_status: 'queued',
+      record_format: format,
+      record_error: null,
+      updated_at: updatedAt,
+    };
+
+    if (options) {
+      const scope = options.playbackScope ?? 'scenario';
+      const duration =
+        typeof options.durationSec === 'number' && Number.isFinite(options.durationSec)
+          ? Math.max(1, Math.min(600, Math.round(options.durationSec)))
+          : 30;
+      const queryParams =
+        options.queryParams ??
+        (scope === 'ending'
+          ? `mode=cinema&mode=ending&duration=${duration}`
+          : scope === 'all'
+            ? `mode=cinema&mode=all&duration=${duration}`
+            : 'mode=cinema');
+
+      if (this.discoveredDocumentColumns.has('record_params')) {
+        body.record_params = queryParams;
+      }
+      if (this.discoveredDocumentColumns.has('record_mode')) {
+        body.record_mode = scope === 'scenario' ? 'cinema' : scope;
+      }
+      if (this.discoveredDocumentColumns.has('record_duration')) {
+        body.record_duration = scope === 'scenario' ? null : duration;
+      }
+    }
+
     const res = await postgrestFetch(`/documents?id=eq.${encodedId}`, {
       method: 'PATCH',
       extraHeaders: {
         Prefer: 'return=representation',
       },
-      body: {
-        record_status: 'queued',
-        record_format: format,
-        record_error: null,
-        updated_at: updatedAt,
-      },
+      body,
     });
 
     if (res.status === 204) {

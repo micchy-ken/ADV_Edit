@@ -14,6 +14,7 @@ interface ProductionPreviewModalProps {
   content: string;
   playerTarget: PlayerTargetConfig;
   playbackMode?: PlayerPlaybackMode;
+  endingDurationSec?: number;
   onChangePlaybackMode?: (mode: PlayerPlaybackMode) => void;
   previewLabel?: string;
   onPlayFromBeginning?: () => void;
@@ -26,6 +27,7 @@ export default function ProductionPreviewModal({
   content,
   playerTarget,
   playbackMode = 'standard',
+  endingDurationSec = 30,
   onChangePlaybackMode,
   previewLabel,
   onPlayFromBeginning,
@@ -65,23 +67,34 @@ export default function ProductionPreviewModal({
     if (isOpen) {
       setIsReady(false);
     }
-  }, [isOpen, reloadSeed, playerTarget.id, playbackMode, previewLabel]);
+  }, [isOpen, reloadSeed, playerTarget.id, playbackMode, endingDurationSec, previewLabel]);
 
   if (!isOpen) return null;
 
   // Empty ?content= puts production Adv_Player straight into clean player-only mode
   // without triggering URL scraping, then accepts unlimited-length scripts via postMessage.
-  // When cinema mode is selected, pass ?mode=cinema at the front of the query string.
   const isPartial = Boolean(previewLabel);
   const isCinema = playbackMode === 'cinema';
+  const isEnding = playbackMode === 'ending';
+  const isAll = playbackMode === 'all';
+  const normalizedDuration = Math.max(1, Math.min(600, Math.round(endingDurationSec || 30)));
   const scopeParam = isPartial ? 'partial' : 'full';
-  const iframeKey = `${playerTarget.id}-${playbackMode}-${scopeParam}-${reloadSeed}`;
-  const iframeSrc = isCinema
-    ? `${playerTarget.playerUrl}?mode=cinema&content=&preview_ts=${reloadSeed}&scope=${scopeParam}`
-    : `${playerTarget.playerUrl}?content=&preview_ts=${reloadSeed}&scope=${scopeParam}`;
+  const modeQueryPrefix = isCinema
+    ? 'mode=cinema&'
+    : isEnding
+      ? `mode=ending&duration=${normalizedDuration}&`
+      : isAll
+        ? `mode=all&duration=${normalizedDuration}&`
+        : '';
+  const iframeKey = `${playerTarget.id}-${playbackMode}-${normalizedDuration}-${scopeParam}-${reloadSeed}`;
+  const iframeSrc = `${playerTarget.playerUrl}?${modeQueryPrefix}content=&preview_ts=${reloadSeed}&scope=${scopeParam}`;
   const externalPlayerHref = isCinema
     ? `${playerTarget.playerUrl}?mode=cinema`
-    : playerTarget.playerUrl;
+    : isEnding
+      ? `${playerTarget.playerUrl}?mode=ending&duration=${normalizedDuration}`
+      : isAll
+        ? `${playerTarget.playerUrl}?mode=all&duration=${normalizedDuration}`
+        : playerTarget.playerUrl;
 
   const handleIframeLoad = () => {
     // Dispatch immediately and once more after React listener hydration inside iframe
@@ -128,6 +141,18 @@ export default function ProductionPreviewModal({
               <span>シネマ</span>
             </span>
           )}
+          {isEnding && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold bg-indigo-500/25 text-indigo-200 border border-indigo-400/40 rounded-md whitespace-nowrap shrink-0">
+              <Film className="w-3 h-3" />
+              <span>エンディングのみ ({normalizedDuration}秒)</span>
+            </span>
+          )}
+          {isAll && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold bg-teal-500/25 text-teal-200 border border-teal-400/40 rounded-md whitespace-nowrap shrink-0">
+              <Film className="w-3 h-3" />
+              <span>両方 ({normalizedDuration}秒)</span>
+            </span>
+          )}
           {previewLabel ? (
             <span className="px-2 py-0.5 text-[11px] font-semibold bg-teal-600/25 text-teal-200 border border-teal-500/40 rounded-md truncate max-w-[160px] sm:max-w-xs">
               {previewLabel}
@@ -151,7 +176,7 @@ export default function ProductionPreviewModal({
                 type="button"
                 onClick={() => handleSwitchPlaybackMode('standard')}
                 className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                  !isCinema
+                  playbackMode === 'standard'
                     ? 'bg-teal-700 text-white'
                     : 'text-slate-400 hover:text-white'
                 }`}

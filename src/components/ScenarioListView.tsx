@@ -4,7 +4,13 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { EditorDraft, PlayerPlaybackMode, RecordFormat } from '../types';
+import {
+  EditorDraft,
+  PlaybackScope,
+  PlayerPlaybackMode,
+  RecordFormat,
+  RecordQueueOptions,
+} from '../types';
 import {
   RecordQueueButtons,
   RecordStatusBadge,
@@ -38,9 +44,17 @@ interface ScenarioListViewProps {
   isLoadingDrafts: boolean;
   draftsError: string | null;
   queueingRecordFormats: Record<string, RecordFormat>;
-  onPlayDraft: (draftId: string, mode?: PlayerPlaybackMode) => void;
+  onPlayDraft: (
+    draftId: string,
+    mode?: PlayerPlaybackMode,
+    options?: { endingDurationSec?: number }
+  ) => void;
   onOpenDraft: (draftId: string) => void;
-  onQueueRecording: (draftId: string, format: RecordFormat) => void;
+  onQueueRecording: (
+    draftId: string,
+    format: RecordFormat,
+    options?: RecordQueueOptions
+  ) => void;
   onToggleArchive: (draftId: string, archived: boolean) => Promise<boolean | void> | boolean | void;
   onDeleteDraft: (draftId: string) => void;
   onRefreshDrafts: () => void;
@@ -84,6 +98,8 @@ export default function ScenarioListView({
   const [sortDir, setSortDir] = useState<SortDirection>('desc');
   const [infoDraftId, setInfoDraftId] = useState<string | null>(null);
   const [confirmDeleteInPopup, setConfirmDeleteInPopup] = useState(false);
+  const [popupPlaybackScope, setPopupPlaybackScope] = useState<PlaybackScope>('scenario');
+  const [popupDurationInput, setPopupDurationInput] = useState<string>('30');
   const [lastArchivedInfo, setLastArchivedInfo] = useState<{
     id: string;
     title: string;
@@ -94,6 +110,12 @@ export default function ScenarioListView({
     [drafts, infoDraftId]
   );
 
+  const parsedPopupDuration = useMemo(() => {
+    const n = Number(popupDurationInput);
+    if (!Number.isFinite(n) || n <= 0) return 30;
+    return Math.max(1, Math.min(600, Math.round(n)));
+  }, [popupDurationInput]);
+
   const closeInfoPopup = () => {
     setInfoDraftId(null);
     setConfirmDeleteInPopup(false);
@@ -102,6 +124,8 @@ export default function ScenarioListView({
   const openInfoPopup = (draftId: string) => {
     setInfoDraftId(draftId);
     setConfirmDeleteInPopup(false);
+    setPopupPlaybackScope('scenario');
+    setPopupDurationInput('30');
   };
 
   useEffect(() => {
@@ -783,6 +807,114 @@ export default function ScenarioListView({
                   </div>
                 )}
               </dl>
+
+              {/* Playback & Recording Range Options */}
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2.5 items-end">
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="info-popup-playback-scope"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      再生・録画モード
+                    </label>
+                    <select
+                      id="info-popup-playback-scope"
+                      value={popupPlaybackScope}
+                      onChange={(e) => setPopupPlaybackScope(e.target.value as PlaybackScope)}
+                      className="w-full px-3 py-2 text-sm font-medium bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
+                    >
+                      <option value="scenario">シナリオのみ</option>
+                      <option value="ending">エンディングのみ</option>
+                      <option value="all">両方</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="info-popup-duration"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      エンディング秒数
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        id="info-popup-duration"
+                        type="number"
+                        min={1}
+                        max={600}
+                        step={1}
+                        value={popupDurationInput}
+                        onChange={(e) => setPopupDurationInput(e.target.value)}
+                        className="w-24 px-3 py-2 text-sm font-semibold tabular-nums bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
+                      />
+                      <span className="text-xs font-medium text-slate-600 shrink-0">秒</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Parameter Preview */}
+                <div className="text-[11px] font-mono text-slate-500 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 space-y-0.5">
+                  <div className="truncate">
+                    再生:{' '}
+                    {popupPlaybackScope === 'scenario'
+                      ? '通常再生（パラメータなし）'
+                      : popupPlaybackScope === 'ending'
+                        ? `?mode=ending&duration=${parsedPopupDuration}`
+                        : `?mode=all&duration=${parsedPopupDuration}`}
+                  </div>
+                  <div className="truncate">
+                    録画:{' '}
+                    {popupPlaybackScope === 'scenario'
+                      ? '?mode=cinema'
+                      : popupPlaybackScope === 'ending'
+                        ? `?mode=cinema&mode=ending&duration=${parsedPopupDuration}`
+                        : `?mode=cinema&mode=all&duration=${parsedPopupDuration}`}
+                  </div>
+                </div>
+
+                {/* Play & Cinema Recording Buttons */}
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetId = infoDraft.id;
+                      const mode: PlayerPlaybackMode =
+                        popupPlaybackScope === 'scenario'
+                          ? 'standard'
+                          : popupPlaybackScope;
+                      const durationSec = parsedPopupDuration;
+                      closeInfoPopup();
+                      onPlayDraft(targetId, mode, { endingDurationSec: durationSec });
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <span>再生</span>
+                  </button>
+
+                  <RecordQueueButtons
+                    status={infoDraft.recordStatus}
+                    currentFormat={infoDraft.recordFormat}
+                    queueingFormat={queueingRecordFormats[infoDraft.id] ?? null}
+                    onQueue={(format) => {
+                      const queryParams =
+                        popupPlaybackScope === 'ending'
+                          ? `mode=cinema&mode=ending&duration=${parsedPopupDuration}`
+                          : popupPlaybackScope === 'all'
+                            ? `mode=cinema&mode=all&duration=${parsedPopupDuration}`
+                            : 'mode=cinema';
+                      onQueueRecording(infoDraft.id, format, {
+                        playbackScope: popupPlaybackScope,
+                        durationSec: parsedPopupDuration,
+                        cinemaMode: true,
+                        queryParams,
+                      });
+                    }}
+                    size="md"
+                  />
+                </div>
+              </div>
             </div>
 
             {/* Single-Row Simple Actions: Open & Delete */}

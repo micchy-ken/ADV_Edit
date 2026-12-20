@@ -9,6 +9,7 @@ import {
   EditorDraft,
   PlayerPlaybackMode,
   RecordFormat,
+  RecordQueueOptions,
   SaveStatus,
   ScenarioConfig,
 } from './types';
@@ -59,6 +60,7 @@ interface PendingSavePayload {
 interface PreviewSession {
   draftId: string;
   playbackMode: PlayerPlaybackMode;
+  endingDurationSec?: number;
   contentOverride?: string;
   previewLabel?: string;
 }
@@ -555,7 +557,11 @@ export default function App() {
     }
   };
 
-  const handleQueueRecording = async (draftId: string, format: RecordFormat) => {
+  const handleQueueRecording = async (
+    draftId: string,
+    format: RecordFormat,
+    options?: RecordQueueOptions
+  ) => {
     const target = drafts.find((d) => d.id === draftId);
     if (!target) return;
     if (target.recordStatus === 'queued' || target.recordStatus === 'recording') return;
@@ -571,7 +577,7 @@ export default function App() {
         await flushPendingSave();
       }
 
-      const result = await draftRepository.queueRecording(draftId, format);
+      const result = await draftRepository.queueRecording(draftId, format, options);
       setDrafts((prev) =>
         prev
           .map((d) =>
@@ -678,9 +684,14 @@ export default function App() {
 
   const handlePlayDraft = (
     draftId: string,
-    playbackMode: PlayerPlaybackMode = 'standard'
+    playbackMode: PlayerPlaybackMode = 'standard',
+    options?: { endingDurationSec?: number }
   ) => {
-    setPreviewSession({ draftId, playbackMode });
+    setPreviewSession({
+      draftId,
+      playbackMode,
+      endingDurationSec: options?.endingDurationSec,
+    });
   };
 
   const handleOpenKeySettings = () => {
@@ -1017,6 +1028,7 @@ export default function App() {
           content={previewSession.contentOverride ?? previewDraft.content}
           playerTarget={playerTarget}
           playbackMode={previewSession.playbackMode}
+          endingDurationSec={previewSession.endingDurationSec}
           onChangePlaybackMode={(nextMode) =>
             setPreviewSession((prev) => (prev ? { ...prev, playbackMode: nextMode } : prev))
           }
@@ -1027,6 +1039,7 @@ export default function App() {
                   setPreviewSession({
                     draftId: previewDraft.id,
                     playbackMode: previewSession.playbackMode,
+                    endingDurationSec: previewSession.endingDurationSec,
                   })
               : undefined
           }
