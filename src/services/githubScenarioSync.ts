@@ -551,34 +551,69 @@ async function fetchWithTimeout(
 
 /**
  * Fetch and parse the latest scenarios.ts directly from public GitHub repo
- * (with server proxy fallback and local cache/bundled fallback).
+ * (with GitHub Contents API, server proxy fallback, and local cache/bundled fallback).
  */
 export async function syncScenariosFromGitHub(
-  targetId: PlayerTargetId = getStoredPlayerTargetId()
+  targetId: PlayerTargetId = getStoredPlayerTargetId(),
+  options?: { forceFresh?: boolean }
 ): Promise<SyncScenariosResult> {
   const target = getPlayerTargetConfig(targetId);
   const branches = ['main', 'master'];
   const cacheBuster = Date.now();
+  const forceFresh = Boolean(options?.forceFresh);
   let lastError = '';
 
-  // 1. Direct browser fetch from raw.githubusercontent.com (CORS-enabled)
-  for (const branch of branches) {
-    const url = `https://raw.githubusercontent.com/${target.githubOwner}/${target.githubRepo}/${branch}/src/data/scenarios.ts?t=${cacheBuster}`;
-    try {
-      const res = await fetchWithTimeout(url, { cache: 'no-store' });
-      if (!res.ok) {
-        lastError = `GitHub (${target.githubOwner}/${branch}) HTTP ${res.status}`;
-        continue;
+  const tryDirectRaw = async (): Promise<SyncScenariosResult | null> => {
+    for (const branch of branches) {
+      const url = `https://raw.githubusercontent.com/${target.githubOwner}/${target.githubRepo}/${branch}/src/data/scenarios.ts?t=${cacheBuster}`;
+      try {
+        const res = await fetchWithTimeout(url, { cache: 'no-store' });
+        if (!res.ok) {
+          lastError = `GitHub (${target.githubOwner}/${branch}) HTTP ${res.status}`;
+          continue;
+        }
+        const sourceCode = await res.text();
+        const scenarios = parseScenariosTypeScript(sourceCode, branch, target);
+        const syncedAt = new Date().toISOString();
+        saveCachedScenarios({ scenarios, branch, syncedAt }, target.id);
+        return { scenarios, source: 'github', branch, syncedAt };
+      } catch (err: unknown) {
+        lastError = err instanceof Error ? err.message : String(err);
       }
-      const sourceCode = await res.text();
-      const scenarios = parseScenariosTypeScript(sourceCode, branch, target);
-      const syncedAt = new Date().toISOString();
-      saveCachedScenarios({ scenarios, branch, syncedAt }, target.id);
-      return { scenarios, source: 'github', branch, syncedAt };
-    } catch (err: unknown) {
-      lastError = err instanceof Error ? err.message : String(err);
     }
-  }
+    return null;
+  };
+
+  const tryGitHubApiRaw = async (): Promise<SyncScenariosResult | null> => {
+    for (const branch of branches) {
+      const url = `https://api.github.com/repos/${target.githubOwner}/${target.githubRepo}/contents/src/data/scenarios.ts?ref=${encodeURIComponent(branch)}`;
+      try {
+        const res = await fetchWithTimeout(url, {
+          cache: 'no-store',
+          headers: { Accept: 'application/vnd.github.v3.raw' },
+        });
+        if (!res.ok) {
+          lastError = `GitHub API (${target.githubOwner}/${branch}) HTTP ${res.status}`;
+          continue;
+        }
+        const sourceCode = await res.text();
+        const scenarios = parseScenariosTypeScript(sourceCode, branch, target);
+        const syncedAt = new Date().toISOString();
+        saveCachedScenarios({ scenarios, branch, syncedAt }, target.id);
+        return { scenarios, source: 'github', branch, syncedAt };
+      } catch (err: unknown) {
+        lastError = err instanceof Error ? err.message : String(err);
+      }
+    }
+    return null;
+  };
+
+  // 1. Fetch directly from GitHub (on manual sync / target switch, prefer GitHub API first to avoid 5-min raw CDN lag)
+  const firstAttempt = forceFresh ? await tryGitHubApiRaw() : await tryDirectRaw();
+  if (firstAttempt) return firstAttempt;
+
+  const secondAttempt = forceFresh ? await tryDirectRaw() : await tryGitHubApiRaw();
+  if (secondAttempt) return secondAttempt;
 
   // 2. Fallback via local Express server endpoint (if running full-stack server)
   try {

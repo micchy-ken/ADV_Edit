@@ -24,6 +24,7 @@ import {
 import {
   buildStarterScript,
   clearStoredAccessKey,
+  detectAssetIdFromContent,
   draftRepository,
   getStoredAccessKey,
   setStoredAccessKey,
@@ -164,9 +165,14 @@ export default function App() {
   }, []);
 
   const handleSyncGitHub = useCallback(
-    async (options?: { targetId?: PlayerTargetId; showFeedback?: boolean }) => {
+    async (options?: {
+      targetId?: PlayerTargetId;
+      showFeedback?: boolean;
+      forceFresh?: boolean;
+    }) => {
       const targetId = options?.targetId ?? playerTargetIdRef.current;
       const showFeedback = Boolean(options?.showFeedback);
+      const forceFresh = Boolean(options?.forceFresh);
       const reqId = ++syncRequestIdRef.current;
 
       setSyncState((prev) => ({
@@ -176,7 +182,7 @@ export default function App() {
       }));
 
       try {
-        const result = await syncScenariosFromGitHub(targetId);
+        const result = await syncScenariosFromGitHub(targetId, { forceFresh });
         // Ignore stale response if a newer sync started or user switched targets
         if (syncRequestIdRef.current !== reqId || playerTargetIdRef.current !== targetId) {
           return;
@@ -319,6 +325,23 @@ export default function App() {
     }
   }, [hasAccessKey, loadDocuments]);
 
+  // Re-detect every draft's assetId whenever scenarios update (after initial GitHub sync, manual sync, or target switch)
+  useEffect(() => {
+    setDrafts((prev) => {
+      if (prev.length === 0) return prev;
+      let changed = false;
+      const next = prev.map((d) => {
+        const detected = detectAssetIdFromContent(d.content, scenarios);
+        if (detected !== d.assetId) {
+          changed = true;
+          return { ...d, assetId: detected };
+        }
+        return d;
+      });
+      return changed ? next : prev;
+    });
+  }, [scenarios]);
+
   // Warn user before closing tab if a debounced save hasn't completed yet
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -339,14 +362,9 @@ export default function App() {
     };
   }, []);
 
-  const handleSubmitAccessKey = async (
-    enteredKey: string,
-    selectedTargetId: PlayerTargetId
-  ) => {
-    const trimmedKey = enteredKey.trim();
-    const targetChanged = selectedTargetId !== playerTargetIdRef.current;
-
-    const applyTargetSelection = () => {
+  const handleChangePlayerTarget = useCallback(
+    (selectedTargetId: PlayerTargetId) => {
+      const targetChanged = selectedTargetId !== playerTargetIdRef.current;
       setStoredPlayerTargetId(selectedTargetId);
       setPlayerTargetId(selectedTargetId);
       playerTargetIdRef.current = selectedTargetId;
@@ -363,14 +381,26 @@ export default function App() {
             scenarioCount: Object.keys(cached.scenarios).length,
           });
         }
-        void handleSyncGitHub({ targetId: selectedTargetId, showFeedback: true });
+        void handleSyncGitHub({
+          targetId: selectedTargetId,
+          showFeedback: true,
+          forceFresh: true,
+        });
       }
-    };
+    },
+    [handleSyncGitHub]
+  );
+
+  const handleSubmitAccessKey = async (
+    enteredKey: string,
+    selectedTargetId: PlayerTargetId
+  ) => {
+    const trimmedKey = enteredKey.trim();
 
     // In voluntary settings modal mode, allow switching player target without re-entering access key
     if (!trimmedKey) {
       if (hasAccessKey && canDismissKeyModal) {
-        applyTargetSelection();
+        handleChangePlayerTarget(selectedTargetId);
         setShowKeyModal(false);
         setAuthReasonMessage(null);
         setAuthErrorMessage(null);
@@ -384,7 +414,7 @@ export default function App() {
       // Verify key against PostgREST before saving to localStorage
       const loaded = await draftRepository.list(scenariosRef.current, trimmedKey);
       setStoredAccessKey(trimmedKey);
-      applyTargetSelection();
+      handleChangePlayerTarget(selectedTargetId);
       setHasAccessKey(true);
       setShowKeyModal(false);
       setAuthReasonMessage(null);
@@ -583,7 +613,12 @@ export default function App() {
 
     const nextTitle = patch.title !== undefined ? patch.title : activeDraft.title;
     const nextContent = patch.content !== undefined ? patch.content : activeDraft.content;
-    const nextAssetId = patch.assetId !== undefined ? patch.assetId : activeDraft.assetId;
+    const nextAssetId =
+      patch.assetId !== undefined
+        ? patch.assetId
+        : patch.content !== undefined
+          ? detectAssetIdFromContent(nextContent, scenariosRef.current, activeDraft.assetId)
+          : activeDraft.assetId;
 
     // Immediate optimistic local update
     setDrafts((prev) =>
@@ -806,7 +841,7 @@ export default function App() {
                     disabled={syncState.status === 'syncing'}
                     onClick={() => {
                       setIsNavMenuOpen(false);
-                      handleSyncGitHub({ showFeedback: true });
+                      handleSyncGitHub({ showFeedback: true, forceFresh: true });
                     }}
                     className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
                   >
@@ -880,7 +915,7 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => handleSyncGitHub({ showFeedback: true })}
+            onClick={() => handleSyncGitHub({ showFeedback: true, forceFresh: true })}
             disabled={syncState.status === 'syncing'}
             className="inline-flex items-center gap-1.5 py-1 hover:text-slate-900 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
@@ -933,11 +968,13 @@ export default function App() {
         {view === 'picker' ? (
           <AssetPicker
             scenarios={scenarios}
+            playerTarget={playerTarget}
             syncState={syncState}
             isCreatingDraft={isCreatingDraft}
             draftsError={draftsError}
             onSelectAssetForNewDraft={handleSelectAssetForNewDraft}
-            onSyncNow={() => handleSyncGitHub({ showFeedback: true })}
+            onChangePlayerTarget={handleChangePlayerTarget}
+            onSyncNow={() => handleSyncGitHub({ showFeedback: true, forceFresh: true })}
           />
         ) : view === 'editor' && activeDraft ? (
           <ScriptEditorWorkspace

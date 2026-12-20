@@ -22,6 +22,24 @@ async function startServer() {
     const branches = ["main", "master"];
     const cacheBuster = Date.now();
     for (const branch of branches) {
+      const apiUrl = `https://api.github.com/repos/${owner}/${repo}/contents/src/data/scenarios.ts?ref=${encodeURIComponent(branch)}`;
+      try {
+        const response = await fetch(apiUrl, {
+          headers: {
+            Accept: "application/vnd.github.v3.raw",
+            "Cache-Control": "no-cache",
+            "User-Agent": "adv-scenario-editor",
+          },
+          signal: AbortSignal.timeout(10000),
+        });
+        if (response.ok) {
+          const sourceCode = await response.text();
+          return res.json({ success: true, owner, repo, branch, sourceCode });
+        }
+      } catch {
+        // Fall through to raw.githubusercontent.com
+      }
+
       const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/src/data/scenarios.ts?t=${cacheBuster}`;
       try {
         const response = await fetch(rawUrl, {

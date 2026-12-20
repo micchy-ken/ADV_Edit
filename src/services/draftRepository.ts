@@ -70,19 +70,58 @@ export function detectAssetIdFromContent(
     ? fallbackAssetId
     : scenarioKeys[0] || '汎用';
 
-  if (!content) return defaultKey;
+  if (!content || scenarioKeys.length === 0) return defaultKey;
 
+  const sortedKeysByLength = [...scenarioKeys].sort((a, b) => b.length - a.length);
+
+  const matchKey = (candidate: string): string | null => {
+    const trimmed = candidate.trim();
+    if (!trimmed) return null;
+    if (scenarios[trimmed]) return trimmed;
+    const baseBeforeQuote = trimmed.split('「')[0].trim();
+    if (baseBeforeQuote && scenarios[baseBeforeQuote]) return baseBeforeQuote;
+    const partial = sortedKeysByLength.find(
+      (k) => trimmed.includes(k) || k.includes(trimmed)
+    );
+    return partial ?? null;
+  };
+
+  // 1. Try parsed scenario header ID first
   const parsed = parseBlogContent(content);
   const parsedId = parsed[0]?.id?.trim();
   if (parsedId) {
-    if (scenarios[parsedId]) return parsedId;
-    const partial = scenarioKeys.find(
-      (k) => parsedId.includes(k) || k.includes(parsedId)
-    );
-    if (partial) return partial;
+    const matched = matchKey(parsedId);
+    if (matched) return matched;
   }
 
-  for (const key of scenarioKeys) {
+  // 2. Scan all bracket tags (【...】 / ［...］ / [...]) in order of appearance
+  const STRUCTURAL_TAGS = new Set([
+    'タイトル',
+    'title',
+    'シーン',
+    '登場人物',
+    'スポット',
+    'スポット終了',
+    'アイテム',
+    'おわり',
+    '終了',
+    '終了タグ',
+    '続く',
+  ]);
+  const tagRegex = /(?:【|［|\[)\s*([^\n【】［］\[\]]+?)\s*(?:】|］|\])/g;
+  let tagMatch: RegExpExecArray | null;
+  while ((tagMatch = tagRegex.exec(content)) !== null) {
+    const rawTag = tagMatch[1].trim();
+    if (!rawTag) continue;
+    if (STRUCTURAL_TAGS.has(rawTag) || STRUCTURAL_TAGS.has(rawTag.toLowerCase())) {
+      continue;
+    }
+    const matched = matchKey(rawTag);
+    if (matched) return matched;
+  }
+
+  // 3. Final direct check against full-width bracketed keys
+  for (const key of sortedKeysByLength) {
     if (content.includes(`【${key}】`)) {
       return key;
     }

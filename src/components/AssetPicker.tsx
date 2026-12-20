@@ -5,15 +5,22 @@
 
 import React, { useMemo, useState } from 'react';
 import { AssetSyncState, CharacterConfig, ScenarioConfig } from '../types';
+import {
+  PLAYER_TARGET_LIST,
+  PlayerTargetConfig,
+  PlayerTargetId,
+} from '../services/githubScenarioSync';
 import SafeImage from './SafeImage';
-import { ArrowRight, RefreshCw, Search } from 'lucide-react';
+import { ArrowRight, Globe, RefreshCw, Search } from 'lucide-react';
 
 interface AssetPickerProps {
   scenarios: Record<string, ScenarioConfig>;
+  playerTarget: PlayerTargetConfig;
   syncState: AssetSyncState;
   isCreatingDraft: boolean;
   draftsError: string | null;
   onSelectAssetForNewDraft: (assetId: string) => void;
+  onChangePlayerTarget: (targetId: PlayerTargetId) => void;
   onSyncNow: () => void;
 }
 
@@ -34,10 +41,12 @@ function formatDateTime(iso: string | null): string {
 
 export default function AssetPicker({
   scenarios,
+  playerTarget,
   syncState,
   isCreatingDraft,
   draftsError,
   onSelectAssetForNewDraft,
+  onChangePlayerTarget,
   onSyncNow,
 }: AssetPickerProps) {
   const [query, setQuery] = useState('');
@@ -78,6 +87,8 @@ export default function AssetPicker({
               アセットを選んで執筆を開始
             </h1>
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 tabular-nums">
+              <span className="font-semibold text-teal-800">{playerTarget.label}</span>
+              <span aria-hidden="true">·</span>
               <span>{sourceLabel}</span>
               <span aria-hidden="true">·</span>
               <span>登録アセット {Object.keys(scenarios).length} 件</span>
@@ -93,7 +104,24 @@ export default function AssetPicker({
             )}
           </div>
 
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+          <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5">
+            <label className="inline-flex items-center gap-2 px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-800">
+              <Globe className="w-4 h-4 text-teal-700 shrink-0" />
+              <select
+                value={playerTarget.id}
+                onChange={(e) => onChangePlayerTarget(e.target.value as PlayerTargetId)}
+                disabled={syncState.status === 'syncing'}
+                aria-label="連携先プレイヤー"
+                className="bg-transparent text-xs sm:text-sm font-semibold text-slate-900 focus:outline-none cursor-pointer disabled:opacity-60"
+              >
+                {PLAYER_TARGET_LIST.map((target) => (
+                  <option key={target.id} value={target.id}>
+                    {target.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
             <div className="relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -101,7 +129,7 @@ export default function AssetPicker({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="アセット・キャラ・シーン名で絞り込み"
-                className="w-full sm:w-64 pl-9 pr-3 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:border-teal-700"
+                className="w-full sm:w-60 pl-9 pr-3 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:border-teal-700"
               />
             </div>
 
