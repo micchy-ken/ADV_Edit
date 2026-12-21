@@ -21,8 +21,54 @@ async function startServer() {
       : ["towaz-pfs", "Adv_Player"];
     const branches = ["main", "master"];
     const cacheBuster = Date.now();
+    const commitShaRegex = /^[0-9a-f]{7,40}$/i;
+
     for (const branch of branches) {
-      const apiUrl = `https://api.github.com/repos/${owner}/${repo}/contents/src/data/scenarios.ts?ref=${encodeURIComponent(branch)}`;
+      let commitSha: string | undefined;
+      let etag: string | undefined;
+
+      // 1. Resolve latest commit SHA first
+      const commitUrl = `https://api.github.com/repos/${owner}/${repo}/commits/${encodeURIComponent(branch)}`;
+      try {
+        const commitRes = await fetch(commitUrl, {
+          headers: {
+            Accept: "application/vnd.github.sha",
+            "Cache-Control": "no-cache",
+            "User-Agent": "adv-scenario-editor",
+          },
+          signal: AbortSignal.timeout(10000),
+        });
+        if (commitRes.ok) {
+          const shaText = (await commitRes.text()).trim();
+          if (commitShaRegex.test(shaText)) {
+            commitSha = shaText;
+            etag = commitRes.headers.get("etag") || undefined;
+          }
+        }
+      } catch {
+        // Fall through to branch-level fetches
+      }
+
+      // 2. Fetch scenarios.ts at commit SHA via raw.githubusercontent.com (immutable, zero CDN lag)
+      if (commitSha) {
+        const shaRawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(commitSha)}/src/data/scenarios.ts`;
+        try {
+          const shaRawRes = await fetch(shaRawUrl, {
+            headers: { "Cache-Control": "no-cache" },
+            signal: AbortSignal.timeout(10000),
+          });
+          if (shaRawRes.ok) {
+            const sourceCode = await shaRawRes.text();
+            return res.json({ success: true, owner, repo, branch, commitSha, etag, sourceCode });
+          }
+        } catch {
+          // Fall through to Contents API
+        }
+      }
+
+      // 3. Fallback to GitHub Contents API
+      const refParam = commitSha || branch;
+      const apiUrl = `https://api.github.com/repos/${owner}/${repo}/contents/src/data/scenarios.ts?ref=${encodeURIComponent(refParam)}`;
       try {
         const response = await fetch(apiUrl, {
           headers: {
@@ -34,7 +80,7 @@ async function startServer() {
         });
         if (response.ok) {
           const sourceCode = await response.text();
-          return res.json({ success: true, owner, repo, branch, sourceCode });
+          return res.json({ success: true, owner, repo, branch, commitSha, etag, sourceCode });
         }
       } catch {
         // Fall through to raw.githubusercontent.com
@@ -48,7 +94,7 @@ async function startServer() {
         });
         if (response.ok) {
           const sourceCode = await response.text();
-          return res.json({ success: true, owner, repo, branch, sourceCode });
+          return res.json({ success: true, owner, repo, branch, commitSha, etag, sourceCode });
         }
       } catch {
         // Try next branch

@@ -47,7 +47,7 @@ interface ScenarioListViewProps {
   onPlayDraft: (
     draftId: string,
     mode?: PlayerPlaybackMode,
-    options?: { endingDurationSec?: number }
+    options?: { endingDurationSec?: number; endingTempo?: number }
   ) => void;
   onOpenDraft: (draftId: string) => void;
   onQueueRecording: (
@@ -100,6 +100,7 @@ export default function ScenarioListView({
   const [confirmDeleteInPopup, setConfirmDeleteInPopup] = useState(false);
   const [popupPlaybackScope, setPopupPlaybackScope] = useState<PlaybackScope>('scenario');
   const [popupDurationInput, setPopupDurationInput] = useState<string>('30');
+  const [popupTempoInput, setPopupTempoInput] = useState<string>('');
   const [lastArchivedInfo, setLastArchivedInfo] = useState<{
     id: string;
     title: string;
@@ -116,6 +117,16 @@ export default function ScenarioListView({
     return Math.max(1, Math.min(600, Math.round(n)));
   }, [popupDurationInput]);
 
+  const parsedPopupTempo = useMemo(() => {
+    const trimmed = popupTempoInput.trim();
+    if (!trimmed) return undefined;
+    const n = Number(trimmed);
+    if (!Number.isFinite(n) || n <= 0) return undefined;
+    return Math.max(1, Math.min(999, Math.round(n)));
+  }, [popupTempoInput]);
+
+  const tmpQuerySuffix = parsedPopupTempo !== undefined ? `&tmp=${parsedPopupTempo}` : '';
+
   const closeInfoPopup = () => {
     setInfoDraftId(null);
     setConfirmDeleteInPopup(false);
@@ -126,6 +137,7 @@ export default function ScenarioListView({
     setConfirmDeleteInPopup(false);
     setPopupPlaybackScope('scenario');
     setPopupDurationInput('30');
+    setPopupTempoInput('');
   };
 
   useEffect(() => {
@@ -810,7 +822,7 @@ export default function ScenarioListView({
 
               {/* Playback & Recording Range Options */}
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2.5 items-end">
+                <div className="space-y-2.5">
                   <div className="space-y-1">
                     <label
                       htmlFor="info-popup-playback-scope"
@@ -830,25 +842,47 @@ export default function ScenarioListView({
                     </select>
                   </div>
 
-                  <div className="space-y-1">
-                    <label
-                      htmlFor="info-popup-duration"
-                      className="block text-xs font-semibold text-slate-700"
-                    >
-                      エンディング秒数
-                    </label>
-                    <div className="flex items-center gap-1.5">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="info-popup-duration"
+                        className="block text-xs font-semibold text-slate-700"
+                      >
+                        エンディング秒数
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          id="info-popup-duration"
+                          type="number"
+                          min={1}
+                          max={600}
+                          step={1}
+                          value={popupDurationInput}
+                          onChange={(e) => setPopupDurationInput(e.target.value)}
+                          className="w-full px-3 py-2 text-sm font-semibold tabular-nums bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
+                        />
+                        <span className="text-xs font-medium text-slate-600 shrink-0">秒</span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="info-popup-tempo"
+                        className="block text-xs font-semibold text-slate-700"
+                      >
+                        テンポ
+                      </label>
                       <input
-                        id="info-popup-duration"
+                        id="info-popup-tempo"
                         type="number"
                         min={1}
-                        max={600}
+                        max={999}
                         step={1}
-                        value={popupDurationInput}
-                        onChange={(e) => setPopupDurationInput(e.target.value)}
-                        className="w-24 px-3 py-2 text-sm font-semibold tabular-nums bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
+                        value={popupTempoInput}
+                        onChange={(e) => setPopupTempoInput(e.target.value)}
+                        placeholder="空白で未指定"
+                        className="w-full px-3 py-2 text-sm font-semibold tabular-nums bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 placeholder:font-normal focus:border-teal-700"
                       />
-                      <span className="text-xs font-medium text-slate-600 shrink-0">秒</span>
                     </div>
                   </div>
                 </div>
@@ -860,16 +894,16 @@ export default function ScenarioListView({
                     {popupPlaybackScope === 'scenario'
                       ? '通常再生（パラメータなし）'
                       : popupPlaybackScope === 'ending'
-                        ? `?mode=ending&duration=${parsedPopupDuration}`
-                        : `?mode=all&duration=${parsedPopupDuration}`}
+                        ? `?mode=ending&duration=${parsedPopupDuration}${tmpQuerySuffix}`
+                        : `?mode=all&duration=${parsedPopupDuration}${tmpQuerySuffix}`}
                   </div>
                   <div className="truncate">
                     録画:{' '}
                     {popupPlaybackScope === 'scenario'
                       ? '?mode=cinema'
                       : popupPlaybackScope === 'ending'
-                        ? `?mode=cinema&mode=ending&duration=${parsedPopupDuration}`
-                        : `?mode=cinema&mode=all&duration=${parsedPopupDuration}`}
+                        ? `?mode=cinema&mode=ending&duration=${parsedPopupDuration}${tmpQuerySuffix}`
+                        : `?mode=cinema&mode=all&duration=${parsedPopupDuration}${tmpQuerySuffix}`}
                   </div>
                 </div>
 
@@ -884,8 +918,12 @@ export default function ScenarioListView({
                           ? 'standard'
                           : popupPlaybackScope;
                       const durationSec = parsedPopupDuration;
+                      const tempo = parsedPopupTempo;
                       closeInfoPopup();
-                      onPlayDraft(targetId, mode, { endingDurationSec: durationSec });
+                      onPlayDraft(targetId, mode, {
+                        endingDurationSec: durationSec,
+                        endingTempo: tempo,
+                      });
                     }}
                     className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                   >
@@ -900,13 +938,14 @@ export default function ScenarioListView({
                     onQueue={(format) => {
                       const queryParams =
                         popupPlaybackScope === 'ending'
-                          ? `mode=cinema&mode=ending&duration=${parsedPopupDuration}`
+                          ? `mode=cinema&mode=ending&duration=${parsedPopupDuration}${tmpQuerySuffix}`
                           : popupPlaybackScope === 'all'
-                            ? `mode=cinema&mode=all&duration=${parsedPopupDuration}`
+                            ? `mode=cinema&mode=all&duration=${parsedPopupDuration}${tmpQuerySuffix}`
                             : 'mode=cinema';
                       onQueueRecording(infoDraft.id, format, {
                         playbackScope: popupPlaybackScope,
                         durationSec: parsedPopupDuration,
+                        tempo: parsedPopupTempo,
                         cinemaMode: true,
                         queryParams,
                       });

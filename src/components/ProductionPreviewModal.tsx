@@ -15,6 +15,7 @@ interface ProductionPreviewModalProps {
   playerTarget: PlayerTargetConfig;
   playbackMode?: PlayerPlaybackMode;
   endingDurationSec?: number;
+  endingTempo?: number;
   onChangePlaybackMode?: (mode: PlayerPlaybackMode) => void;
   previewLabel?: string;
   onPlayFromBeginning?: () => void;
@@ -28,6 +29,7 @@ export default function ProductionPreviewModal({
   playerTarget,
   playbackMode = 'standard',
   endingDurationSec = 30,
+  endingTempo,
   onChangePlaybackMode,
   previewLabel,
   onPlayFromBeginning,
@@ -67,7 +69,7 @@ export default function ProductionPreviewModal({
     if (isOpen) {
       setIsReady(false);
     }
-  }, [isOpen, reloadSeed, playerTarget.id, playbackMode, endingDurationSec, previewLabel]);
+  }, [isOpen, reloadSeed, playerTarget.id, playbackMode, endingDurationSec, endingTempo, previewLabel]);
 
   if (!isOpen) return null;
 
@@ -78,22 +80,27 @@ export default function ProductionPreviewModal({
   const isEnding = playbackMode === 'ending';
   const isAll = playbackMode === 'all';
   const normalizedDuration = Math.max(1, Math.min(600, Math.round(endingDurationSec || 30)));
+  const normalizedTempo =
+    typeof endingTempo === 'number' && Number.isFinite(endingTempo) && endingTempo > 0
+      ? Math.max(1, Math.min(999, Math.round(endingTempo)))
+      : undefined;
+  const tmpQueryPart = normalizedTempo !== undefined ? `&tmp=${normalizedTempo}` : '';
   const scopeParam = isPartial ? 'partial' : 'full';
   const modeQueryPrefix = isCinema
     ? 'mode=cinema&'
     : isEnding
-      ? `mode=ending&duration=${normalizedDuration}&`
+      ? `mode=ending&duration=${normalizedDuration}${tmpQueryPart}&`
       : isAll
-        ? `mode=all&duration=${normalizedDuration}&`
+        ? `mode=all&duration=${normalizedDuration}${tmpQueryPart}&`
         : '';
-  const iframeKey = `${playerTarget.id}-${playbackMode}-${normalizedDuration}-${scopeParam}-${reloadSeed}`;
+  const iframeKey = `${playerTarget.id}-${playbackMode}-${normalizedDuration}-${normalizedTempo ?? 'none'}-${scopeParam}-${reloadSeed}`;
   const iframeSrc = `${playerTarget.playerUrl}?${modeQueryPrefix}content=&preview_ts=${reloadSeed}&scope=${scopeParam}`;
   const externalPlayerHref = isCinema
     ? `${playerTarget.playerUrl}?mode=cinema`
     : isEnding
-      ? `${playerTarget.playerUrl}?mode=ending&duration=${normalizedDuration}`
+      ? `${playerTarget.playerUrl}?mode=ending&duration=${normalizedDuration}${tmpQueryPart}`
       : isAll
-        ? `${playerTarget.playerUrl}?mode=all&duration=${normalizedDuration}`
+        ? `${playerTarget.playerUrl}?mode=all&duration=${normalizedDuration}${tmpQueryPart}`
         : playerTarget.playerUrl;
 
   const handleIframeLoad = () => {
@@ -144,13 +151,19 @@ export default function ProductionPreviewModal({
           {isEnding && (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold bg-indigo-500/25 text-indigo-200 border border-indigo-400/40 rounded-md whitespace-nowrap shrink-0">
               <Film className="w-3 h-3" />
-              <span>エンディングのみ ({normalizedDuration}秒)</span>
+              <span>
+                エンディングのみ ({normalizedDuration}秒
+                {normalizedTempo !== undefined ? ` / tmp=${normalizedTempo}` : ''})
+              </span>
             </span>
           )}
           {isAll && (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold bg-teal-500/25 text-teal-200 border border-teal-400/40 rounded-md whitespace-nowrap shrink-0">
               <Film className="w-3 h-3" />
-              <span>両方 ({normalizedDuration}秒)</span>
+              <span>
+                両方 ({normalizedDuration}秒
+                {normalizedTempo !== undefined ? ` / tmp=${normalizedTempo}` : ''})
+              </span>
             </span>
           )}
           {previewLabel ? (

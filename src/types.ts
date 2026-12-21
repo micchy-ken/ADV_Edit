@@ -105,6 +105,7 @@ export type PlaybackScope = 'scenario' | 'ending' | 'all';
 export interface RecordQueueOptions {
   playbackScope?: PlaybackScope;
   durationSec?: number;
+  tempo?: number;
   cinemaMode?: boolean;
   queryParams?: string;
 }
@@ -113,6 +114,7 @@ export interface AssetSyncState {
   status: 'idle' | 'syncing' | 'ready' | 'error';
   source: AssetSyncSource;
   branch?: string;
+  commitSha?: string;
   syncedAt: string | null;
   errorMessage: string | null;
   scenarioCount: number;

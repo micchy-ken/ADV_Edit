@@ -86,7 +86,7 @@ export function getPlayerTargetConfig(targetId: PlayerTargetId): PlayerTargetCon
 }
 
 export function getCacheKeyForTarget(targetId: PlayerTargetId): string {
-  return `adv-editor-github-scenarios-cache-${targetId}-v2`;
+  return `adv-editor-github-scenarios-cache-${targetId}-v3`;
 }
 
 /**
@@ -100,6 +100,8 @@ export function buildPlayerLaunchLinkTag(target: PlayerTargetConfig): string {
 interface CachedScenariosPayload {
   scenarios: Record<string, ScenarioConfig>;
   branch: string;
+  commitSha?: string;
+  etag?: string;
   syncedAt: string;
 }
 
@@ -107,16 +109,18 @@ export interface SyncScenariosResult {
   scenarios: Record<string, ScenarioConfig>;
   source: 'github' | 'cache' | 'bundled';
   branch?: string;
+  commitSha?: string;
   syncedAt: string | null;
   error?: string;
 }
 
 /**
- * Resolve a relative import path inside `src/data/scenarios.ts` to a raw GitHub URL.
+ * Resolve a relative import path inside `src/data/scenarios.ts` to a raw GitHub URL
+ * pinned to the target ref (commit SHA when available, otherwise branch name).
  */
 function resolveRepoAssetUrl(
   importPath: string,
-  branch: string,
+  ref: string,
   target: PlayerTargetConfig
 ): string {
   const trimmed = importPath.trim();
@@ -138,30 +142,59 @@ function resolveRepoAssetUrl(
   }
 
   const normalizedPath = baseParts.join('/');
-  return `https://raw.githubusercontent.com/${target.githubOwner}/${target.githubRepo}/${branch}/${normalizedPath}`;
+  return `https://raw.githubusercontent.com/${target.githubOwner}/${target.githubRepo}/${ref}/${normalizedPath}`;
 }
 
 /**
  * Resolve a direct string URL inside `scenarios.ts` (e.g. `./assets/images/...` in public/)
- * against the selected player's deployed base URL (`target.playerUrl`).
+ * against the selected player's deployed base URL (`target.playerUrl`) and attach
+ * a commit-based version query (`?v=<shortSha>`) so replaced same-name images bypass browser cache.
  */
-function resolveScenarioAssetUrl(rawUrl: string, target: PlayerTargetConfig): string {
+function resolveScenarioAssetUrl(
+  rawUrl: string,
+  target: PlayerTargetConfig,
+  cacheVersion?: string
+): string {
   const trimmed = rawUrl.trim();
   if (!trimmed) return '';
-  if (/^(https?:\/\/|data:|blob:|#)/i.test(trimmed)) {
+  if (/^(data:|blob:|#)/i.test(trimmed)) {
     return trimmed;
   }
+
+  const appendCacheVersion = (resolved: string): string => {
+    if (!cacheVersion) return resolved;
+    try {
+      const parsed = new URL(resolved);
+      // raw.githubusercontent.com URLs pinned to a commit SHA are already immutable
+      if (
+        parsed.hostname === 'raw.githubusercontent.com' &&
+        /\/[0-9a-f]{40}\//i.test(parsed.pathname)
+      ) {
+        return resolved;
+      }
+      if (!parsed.searchParams.has('v')) {
+        parsed.searchParams.set('v', cacheVersion);
+      }
+      return parsed.toString();
+    } catch {
+      return resolved;
+    }
+  };
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    return appendCacheVersion(trimmed);
+  }
   if (trimmed.startsWith('//')) {
-    return `https:${trimmed}`;
+    return appendCacheVersion(`https:${trimmed}`);
   }
   const baseUrl = target.playerUrl.endsWith('/')
     ? target.playerUrl
     : `${target.playerUrl}/`;
   const relativePath = trimmed.replace(/^(\.\/|\/)+/, '');
   try {
-    return new URL(relativePath, baseUrl).toString();
+    return appendCacheVersion(new URL(relativePath, baseUrl).toString());
   } catch {
-    return `${baseUrl}${relativePath}`;
+    return appendCacheVersion(`${baseUrl}${relativePath}`);
   }
 }
 
@@ -170,7 +203,7 @@ function resolveScenarioAssetUrl(rawUrl: string, target: PlayerTargetConfig): st
  */
 function extractImportMap(
   sourceCode: string,
-  branch: string,
+  ref: string,
   target: PlayerTargetConfig
 ): Map<string, string> {
   const map = new Map<string, string>();
@@ -179,7 +212,7 @@ function extractImportMap(
   let match: RegExpExecArray | null;
   while ((match = importRegex.exec(sourceCode)) !== null) {
     const [, identifier, relativePath] = match;
-    map.set(identifier, resolveRepoAssetUrl(relativePath, branch, target));
+    map.set(identifier, resolveRepoAssetUrl(relativePath, ref, target));
   }
 
   return map;
@@ -413,9 +446,12 @@ class ObjectLiteralParser {
 export function parseScenariosTypeScript(
   sourceCode: string,
   branch: string,
-  target: PlayerTargetConfig = getPlayerTargetConfig(getStoredPlayerTargetId())
+  target: PlayerTargetConfig = getPlayerTargetConfig(getStoredPlayerTargetId()),
+  commitSha?: string
 ): Record<string, ScenarioConfig> {
-  const importMap = extractImportMap(sourceCode, branch, target);
+  const assetRef = commitSha || branch;
+  const cacheVersion = commitSha ? commitSha.slice(0, 12) : undefined;
+  const importMap = extractImportMap(sourceCode, assetRef, target);
   const declMatch = sourceCode.match(
     /export\s+const\s+DEFAULT_SCENARIOS(?:\s*:\s*[^=]+)?\s*=\s*\{/
   );
@@ -450,7 +486,7 @@ export function parseScenariosTypeScript(
           displayName: typeof c.displayName === 'string' ? c.displayName : charKey,
           avatarUrl:
             typeof c.avatarUrl === 'string'
-              ? resolveScenarioAssetUrl(c.avatarUrl, target)
+              ? resolveScenarioAssetUrl(c.avatarUrl, target, cacheVersion)
               : '',
           color: typeof c.color === 'string' ? c.color : '#475569',
           position: pos,
@@ -464,7 +500,7 @@ export function parseScenariosTypeScript(
         entry.scenes as Record<string, unknown>
       )) {
         if (typeof sceneVal === 'string') {
-          scenes[sceneKey] = resolveScenarioAssetUrl(sceneVal, target);
+          scenes[sceneKey] = resolveScenarioAssetUrl(sceneVal, target, cacheVersion);
         }
       }
     }
@@ -480,7 +516,7 @@ export function parseScenariosTypeScript(
           name: typeof it.name === 'string' ? it.name : itemKey,
           imageUrl:
             typeof it.imageUrl === 'string'
-              ? resolveScenarioAssetUrl(it.imageUrl, target)
+              ? resolveScenarioAssetUrl(it.imageUrl, target, cacheVersion)
               : '',
         };
       }
@@ -549,9 +585,11 @@ async function fetchWithTimeout(
   }
 }
 
+const COMMIT_SHA_REGEX = /^[0-9a-f]{7,40}$/i;
+
 /**
- * Fetch and parse the latest scenarios.ts directly from public GitHub repo
- * (with GitHub Contents API, server proxy fallback, and local cache/bundled fallback).
+ * Fetch and parse the latest scenarios.ts pinned to the repository's latest commit SHA
+ * (with ETag conditional validation, server proxy fallback, direct raw fallback, and local cache/bundled fallback).
  */
 export async function syncScenariosFromGitHub(
   targetId: PlayerTargetId = getStoredPlayerTargetId(),
@@ -561,61 +599,132 @@ export async function syncScenariosFromGitHub(
   const branches = ['main', 'master'];
   const cacheBuster = Date.now();
   const forceFresh = Boolean(options?.forceFresh);
+  const cached = loadCachedScenarios(target.id);
   let lastError = '';
 
-  const tryDirectRaw = async (): Promise<SyncScenariosResult | null> => {
-    for (const branch of branches) {
-      const url = `https://raw.githubusercontent.com/${target.githubOwner}/${target.githubRepo}/${branch}/src/data/scenarios.ts?t=${cacheBuster}`;
-      try {
-        const res = await fetchWithTimeout(url, { cache: 'no-store' });
-        if (!res.ok) {
-          lastError = `GitHub (${target.githubOwner}/${branch}) HTTP ${res.status}`;
-          continue;
-        }
-        const sourceCode = await res.text();
-        const scenarios = parseScenariosTypeScript(sourceCode, branch, target);
-        const syncedAt = new Date().toISOString();
-        saveCachedScenarios({ scenarios, branch, syncedAt }, target.id);
-        return { scenarios, source: 'github', branch, syncedAt };
-      } catch (err: unknown) {
-        lastError = err instanceof Error ? err.message : String(err);
+  const fetchScenariosSourceAtRef = async (ref: string): Promise<string | null> => {
+    // 1. Prefer raw.githubusercontent.com at immutable commit SHA (zero 5-min CDN lag, zero API quota cost)
+    const rawUrl = `https://raw.githubusercontent.com/${target.githubOwner}/${target.githubRepo}/${encodeURIComponent(ref)}/src/data/scenarios.ts`;
+    try {
+      const rawRes = await fetchWithTimeout(rawUrl, { cache: 'no-store' });
+      if (rawRes.ok) {
+        return await rawRes.text();
       }
+      lastError = `GitHub raw (${target.githubOwner}/${ref.slice(0, 7)}) HTTP ${rawRes.status}`;
+    } catch (err: unknown) {
+      lastError = err instanceof Error ? err.message : String(err);
     }
+
+    // 2. Fallback to GitHub Contents API at that exact ref
+    const apiUrl = `https://api.github.com/repos/${target.githubOwner}/${target.githubRepo}/contents/src/data/scenarios.ts?ref=${encodeURIComponent(ref)}`;
+    try {
+      const apiRes = await fetchWithTimeout(apiUrl, {
+        cache: 'no-store',
+        headers: { Accept: 'application/vnd.github.v3.raw' },
+      });
+      if (apiRes.ok) {
+        return await apiRes.text();
+      }
+      lastError = `GitHub API (${target.githubOwner}/${ref.slice(0, 7)}) HTTP ${apiRes.status}`;
+    } catch (err: unknown) {
+      lastError = err instanceof Error ? err.message : String(err);
+    }
+
     return null;
   };
 
-  const tryGitHubApiRaw = async (): Promise<SyncScenariosResult | null> => {
-    for (const branch of branches) {
-      const url = `https://api.github.com/repos/${target.githubOwner}/${target.githubRepo}/contents/src/data/scenarios.ts?ref=${encodeURIComponent(branch)}`;
-      try {
-        const res = await fetchWithTimeout(url, {
-          cache: 'no-store',
-          headers: { Accept: 'application/vnd.github.v3.raw' },
-        });
-        if (!res.ok) {
-          lastError = `GitHub API (${target.githubOwner}/${branch}) HTTP ${res.status}`;
-          continue;
-        }
-        const sourceCode = await res.text();
-        const scenarios = parseScenariosTypeScript(sourceCode, branch, target);
-        const syncedAt = new Date().toISOString();
-        saveCachedScenarios({ scenarios, branch, syncedAt }, target.id);
-        return { scenarios, source: 'github', branch, syncedAt };
-      } catch (err: unknown) {
-        lastError = err instanceof Error ? err.message : String(err);
-      }
+  // 1. Resolve latest commit SHA via GitHub Commits API (with ETag to minimize redundant downloads)
+  for (const branch of branches) {
+    const commitUrl = `https://api.github.com/repos/${target.githubOwner}/${target.githubRepo}/commits/${encodeURIComponent(branch)}`;
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github.sha',
+    };
+    const canUseEtag =
+      !forceFresh &&
+      Boolean(cached && cached.branch === branch && cached.commitSha && cached.etag);
+    if (canUseEtag && cached?.etag) {
+      headers['If-None-Match'] = cached.etag;
     }
-    return null;
-  };
 
-  // 1. Fetch directly from GitHub (on manual sync / target switch, prefer GitHub API first to avoid 5-min raw CDN lag)
-  const firstAttempt = forceFresh ? await tryGitHubApiRaw() : await tryDirectRaw();
-  if (firstAttempt) return firstAttempt;
+    try {
+      const commitRes = await fetchWithTimeout(commitUrl, {
+        cache: 'no-store',
+        headers,
+      });
 
-  const secondAttempt = forceFresh ? await tryDirectRaw() : await tryGitHubApiRaw();
-  if (secondAttempt) return secondAttempt;
+      if (commitRes.status === 304 && cached && cached.branch === branch && cached.commitSha) {
+        const syncedAt = new Date().toISOString();
+        saveCachedScenarios(
+          {
+            scenarios: cached.scenarios,
+            branch,
+            commitSha: cached.commitSha,
+            etag: cached.etag,
+            syncedAt,
+          },
+          target.id
+        );
+        return {
+          scenarios: cached.scenarios,
+          source: 'github',
+          branch,
+          commitSha: cached.commitSha,
+          syncedAt,
+        };
+      }
 
-  // 2. Fallback via local Express server endpoint (if running full-stack server)
+      if (commitRes.status === 403 || commitRes.status === 429) {
+        lastError = `GitHub API rate limit (${commitRes.status})`;
+        break;
+      }
+
+      if (!commitRes.ok) {
+        lastError = `GitHub commit (${target.githubOwner}/${branch}) HTTP ${commitRes.status}`;
+        continue;
+      }
+
+      const commitSha = (await commitRes.text()).trim();
+      const etag = commitRes.headers.get('etag') || undefined;
+      if (!COMMIT_SHA_REGEX.test(commitSha)) {
+        lastError = `Invalid commit SHA received from GitHub (${target.githubOwner}/${branch})`;
+        continue;
+      }
+
+      // Already have exact scenarios parsed for this latest commit SHA
+      if (!forceFresh && cached && cached.branch === branch && cached.commitSha === commitSha) {
+        const syncedAt = new Date().toISOString();
+        saveCachedScenarios(
+          {
+            scenarios: cached.scenarios,
+            branch,
+            commitSha,
+            etag: etag ?? cached.etag,
+            syncedAt,
+          },
+          target.id
+        );
+        return {
+          scenarios: cached.scenarios,
+          source: 'github',
+          branch,
+          commitSha,
+          syncedAt,
+        };
+      }
+
+      const sourceCode = await fetchScenariosSourceAtRef(commitSha);
+      if (!sourceCode) continue;
+
+      const scenarios = parseScenariosTypeScript(sourceCode, branch, target, commitSha);
+      const syncedAt = new Date().toISOString();
+      saveCachedScenarios({ scenarios, branch, commitSha, etag, syncedAt }, target.id);
+      return { scenarios, source: 'github', branch, commitSha, syncedAt };
+    } catch (err: unknown) {
+      lastError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  // 2. Fallback via local Express server endpoint (resolves commit SHA server-side)
   try {
     const res = await fetchWithTimeout(
       `/api/github-scenarios?owner=${encodeURIComponent(target.githubOwner)}&repo=${encodeURIComponent(target.githubRepo)}&t=${cacheBuster}`,
@@ -626,31 +735,70 @@ export async function syncScenariosFromGitHub(
         success?: boolean;
         sourceCode?: string;
         branch?: string;
+        commitSha?: string;
+        etag?: string;
       };
       if (data.success && data.sourceCode && data.branch) {
-        const scenarios = parseScenariosTypeScript(data.sourceCode, data.branch, target);
+        const commitSha =
+          typeof data.commitSha === 'string' && COMMIT_SHA_REGEX.test(data.commitSha)
+            ? data.commitSha
+            : undefined;
+        const scenarios = parseScenariosTypeScript(
+          data.sourceCode,
+          data.branch,
+          target,
+          commitSha
+        );
         const syncedAt = new Date().toISOString();
-        saveCachedScenarios({ scenarios, branch: data.branch, syncedAt }, target.id);
-        return { scenarios, source: 'github', branch: data.branch, syncedAt };
+        saveCachedScenarios(
+          {
+            scenarios,
+            branch: data.branch,
+            commitSha,
+            etag: data.etag,
+            syncedAt,
+          },
+          target.id
+        );
+        return { scenarios, source: 'github', branch: data.branch, commitSha, syncedAt };
       }
     }
   } catch {
     // Server endpoint unavailable in static preview mode
   }
 
-  // 3. Fallback to cached GitHub data
-  const cached = loadCachedScenarios(target.id);
+  // 3. Fallback via direct raw.githubusercontent.com branch URL (in case GitHub API is rate-limited)
+  for (const branch of branches) {
+    const url = `https://raw.githubusercontent.com/${target.githubOwner}/${target.githubRepo}/${branch}/src/data/scenarios.ts?t=${cacheBuster}`;
+    try {
+      const res = await fetchWithTimeout(url, { cache: 'no-store' });
+      if (!res.ok) {
+        lastError = `GitHub (${target.githubOwner}/${branch}) HTTP ${res.status}`;
+        continue;
+      }
+      const sourceCode = await res.text();
+      const scenarios = parseScenariosTypeScript(sourceCode, branch, target);
+      const syncedAt = new Date().toISOString();
+      saveCachedScenarios({ scenarios, branch, syncedAt }, target.id);
+      return { scenarios, source: 'github', branch, syncedAt };
+    } catch (err: unknown) {
+      lastError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  // 4. Fallback to cached GitHub data
   if (cached) {
     return {
       scenarios: cached.scenarios,
       source: 'cache',
       branch: cached.branch,
+      commitSha: cached.commitSha,
       syncedAt: cached.syncedAt,
       error: lastError || 'GitHubから最新データを取得できませんでした（キャッシュを使用中）',
     };
   }
 
-  // 4. Final fallback to bundled DEFAULT_SCENARIOS
+  // 5. Final fallback to bundled DEFAULT_SCENARIOS
   return {
     scenarios: DEFAULT_SCENARIOS,
     source: 'bundled',

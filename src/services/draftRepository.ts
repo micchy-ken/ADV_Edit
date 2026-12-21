@@ -420,12 +420,17 @@ class PostgrestDraftRepository {
         typeof options.durationSec === 'number' && Number.isFinite(options.durationSec)
           ? Math.max(1, Math.min(600, Math.round(options.durationSec)))
           : 30;
+      const tempo =
+        typeof options.tempo === 'number' && Number.isFinite(options.tempo) && options.tempo > 0
+          ? Math.max(1, Math.min(999, Math.round(options.tempo)))
+          : undefined;
+      const tmpSuffix = tempo !== undefined ? `&tmp=${tempo}` : '';
       const queryParams =
         options.queryParams ??
         (scope === 'ending'
-          ? `mode=cinema&mode=ending&duration=${duration}`
+          ? `mode=cinema&mode=ending&duration=${duration}${tmpSuffix}`
           : scope === 'all'
-            ? `mode=cinema&mode=all&duration=${duration}`
+            ? `mode=cinema&mode=all&duration=${duration}${tmpSuffix}`
             : 'mode=cinema');
 
       if (this.discoveredDocumentColumns.has('record_params')) {
@@ -436,6 +441,12 @@ class PostgrestDraftRepository {
       }
       if (this.discoveredDocumentColumns.has('record_duration')) {
         body.record_duration = scope === 'scenario' ? null : duration;
+      }
+      if (this.discoveredDocumentColumns.has('record_tempo')) {
+        body.record_tempo = scope === 'scenario' ? null : (tempo ?? null);
+      }
+      if (this.discoveredDocumentColumns.has('record_tmp')) {
+        body.record_tmp = scope === 'scenario' ? null : (tempo ?? null);
       }
     }
 
