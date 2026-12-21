@@ -3,11 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   EditorDraft,
   PlayerPlaybackMode,
   RecordFormat,
+  RecordMode,
+  RecordQueueOptions,
   SaveStatus,
   ScenarioConfig,
 } from '../types';
@@ -52,7 +54,7 @@ interface ScriptEditorWorkspaceProps {
   onUpdateDraft: (patch: Partial<Pick<EditorDraft, 'title' | 'assetId' | 'content'>>) => void;
   onManualSave: () => void;
   onOpenPreview: (override?: PreviewOverride, mode?: PlayerPlaybackMode) => void;
-  onQueueRecording: (format: RecordFormat) => void;
+  onQueueRecording: (format: RecordFormat, options?: RecordQueueOptions) => void;
 }
 
 function formatTime(iso: string | null): string {
@@ -89,6 +91,66 @@ export default function ScriptEditorWorkspace({
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [copied, setCopied] = useState(false);
+  const [selectedRecordMode, setSelectedRecordMode] = useState<RecordMode>(draft.recordMode);
+  const [selectedRecordDurationInput, setSelectedRecordDurationInput] = useState<string>(
+    String(draft.recordDuration)
+  );
+
+  useEffect(() => {
+    setSelectedRecordMode(draft.recordMode);
+    setSelectedRecordDurationInput(String(draft.recordDuration));
+  }, [draft.id, draft.recordMode, draft.recordDuration]);
+
+  const parsedRecordDuration = useMemo(() => {
+    const n = Number(selectedRecordDurationInput);
+    if (!Number.isFinite(n)) return 30;
+    return Math.max(5, Math.min(600, Math.round(n)));
+  }, [selectedRecordDurationInput]);
+
+  const handleQueueWithRecordOptions = (format: RecordFormat) => {
+    onQueueRecording(format, {
+      recordMode: selectedRecordMode,
+      durationSec: parsedRecordDuration,
+    });
+  };
+
+  const recordOptionsDisabled =
+    draft.recordStatus === 'queued' ||
+    draft.recordStatus === 'recording' ||
+    queueingRecordFormat !== null;
+
+  const recordModeControls = (
+    <div className="inline-flex flex-wrap items-center gap-1.5">
+      <select
+        value={selectedRecordMode}
+        onChange={(e) => setSelectedRecordMode(e.target.value as RecordMode)}
+        disabled={recordOptionsDisabled}
+        aria-label="録画モード"
+        className="px-2 py-1 text-xs font-medium bg-white border border-slate-300 rounded-md text-slate-800 disabled:opacity-60 cursor-pointer"
+      >
+        <option value="cinema">本編</option>
+        <option value="ending">ED演出のみ</option>
+        <option value="all">本編→ED</option>
+      </select>
+      {(selectedRecordMode === 'ending' || selectedRecordMode === 'all') && (
+        <label className="inline-flex items-center gap-1 text-xs text-slate-600">
+          <span className="whitespace-nowrap">ED</span>
+          <input
+            type="number"
+            min={5}
+            max={600}
+            step={1}
+            value={selectedRecordDurationInput}
+            onChange={(e) => setSelectedRecordDurationInput(e.target.value)}
+            disabled={recordOptionsDisabled}
+            aria-label="ED秒数"
+            className="w-16 px-2 py-1 text-xs font-semibold tabular-nums bg-white border border-slate-300 rounded-md text-slate-900 disabled:opacity-60"
+          />
+          <span>秒</span>
+        </label>
+      )}
+    </div>
+  );
 
   const parsedScenarios = useMemo(() => parseBlogContent(draft.content), [draft.content]);
 
@@ -315,13 +377,16 @@ export default function ScriptEditorWorkspace({
               <span className="text-[11px] text-red-700">{recordQueueError}</span>
             )}
           </div>
-          <RecordQueueButtons
-            status={draft.recordStatus}
-            currentFormat={draft.recordFormat}
-            queueingFormat={queueingRecordFormat}
-            onQueue={onQueueRecording}
-            size="sm"
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            {recordModeControls}
+            <RecordQueueButtons
+              status={draft.recordStatus}
+              currentFormat={draft.recordFormat}
+              queueingFormat={queueingRecordFormat}
+              onQueue={handleQueueWithRecordOptions}
+              size="sm"
+            />
+          </div>
         </div>
 
         <ChatScriptComposer
@@ -433,28 +498,31 @@ export default function ScriptEditorWorkspace({
               status={draft.recordStatus}
               currentFormat={draft.recordFormat}
               queueingFormat={queueingRecordFormat}
-              onQueue={onQueueRecording}
+              onQueue={handleQueueWithRecordOptions}
               size="md"
             />
           </div>
         </div>
 
         {/* Recording Status Bar (Text Mode) */}
-        <div className="px-4 sm:px-6 py-2 bg-slate-50/90 border-b border-slate-200 flex flex-wrap items-center gap-2 text-xs shrink-0">
-          <span className="text-slate-500 font-medium whitespace-nowrap">録画状態:</span>
-          <RecordStatusBadge
-            status={draft.recordStatus}
-            format={draft.recordFormat}
-            compact
-          />
-          <RecordStatusDetail
-            status={draft.recordStatus}
-            recordFile={draft.recordFile}
-            recordError={draft.recordError}
-          />
-          {recordQueueError && (
-            <span className="text-xs text-red-700">{recordQueueError}</span>
-          )}
+        <div className="px-4 sm:px-6 py-2 bg-slate-50/90 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="text-slate-500 font-medium whitespace-nowrap">録画状態:</span>
+            <RecordStatusBadge
+              status={draft.recordStatus}
+              format={draft.recordFormat}
+              compact
+            />
+            <RecordStatusDetail
+              status={draft.recordStatus}
+              recordFile={draft.recordFile}
+              recordError={draft.recordError}
+            />
+            {recordQueueError && (
+              <span className="text-xs text-red-700">{recordQueueError}</span>
+            )}
+          </div>
+          {recordModeControls}
         </div>
 
         {/* Helpful Diagnostic Banner when scenario tags are missing */}

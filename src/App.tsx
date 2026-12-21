@@ -590,6 +590,8 @@ export default function App() {
                   ...d,
                   recordStatus: result.recordStatus,
                   recordFormat: result.recordFormat,
+                  recordMode: result.recordMode,
+                  recordDuration: result.recordDuration,
                   recordError: result.recordError,
                   updatedAt: result.updatedAt,
                 }
@@ -1005,7 +1007,9 @@ export default function App() {
             onUpdateDraft={handleUpdateActiveDraft}
             onManualSave={flushPendingSave}
             onOpenPreview={handleOpenPreview}
-            onQueueRecording={(format) => handleQueueRecording(activeDraft.id, format)}
+            onQueueRecording={(format, options) =>
+              handleQueueRecording(activeDraft.id, format, options)
+            }
           />
         ) : (
           <ScenarioListView

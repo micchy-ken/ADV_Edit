@@ -7,6 +7,7 @@ import {
   DocumentRecord,
   EditorDraft,
   RecordFormat,
+  RecordMode,
   RecordQueueOptions,
   RecordStatus,
   ScenarioConfig,
@@ -188,6 +189,19 @@ function normalizeRecordFormat(value: unknown): RecordFormat {
   return 'vertical';
 }
 
+function normalizeRecordMode(value: unknown): RecordMode {
+  if (value === 'ending' || value === 'all' || value === 'cinema') {
+    return value;
+  }
+  return 'cinema';
+}
+
+function normalizeRecordDuration(value: unknown): number {
+  const n = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(n)) return 30;
+  return Math.max(5, Math.min(600, Math.round(n)));
+}
+
 function mapDocumentToDraft(
   doc: DocumentRecord,
   scenarios: Record<string, ScenarioConfig>,
@@ -204,6 +218,8 @@ function mapDocumentToDraft(
     archived: Boolean(doc.archived),
     recordStatus: normalizeRecordStatus(doc.record_status),
     recordFormat: normalizeRecordFormat(doc.record_format),
+    recordMode: normalizeRecordMode(doc.record_mode),
+    recordDuration: normalizeRecordDuration(doc.record_duration),
     recordFile: typeof doc.record_file === 'string' && doc.record_file.trim() ? doc.record_file : null,
     recordError:
       typeof doc.record_error === 'string' && doc.record_error.trim() ? doc.record_error : null,
@@ -401,25 +417,33 @@ class PostgrestDraftRepository {
   ): Promise<{
     recordStatus: RecordStatus;
     recordFormat: RecordFormat;
+    recordMode: RecordMode;
+    recordDuration: number;
     recordError: string | null;
     updatedAt: string;
   }> {
     const encodedId = assertValidDocumentId(id);
     const updatedAt = new Date().toISOString();
 
+    const recordMode: RecordMode = options?.recordMode
+      ? normalizeRecordMode(options.recordMode)
+      : options?.playbackScope === 'ending'
+        ? 'ending'
+        : options?.playbackScope === 'all'
+          ? 'all'
+          : 'cinema';
+    const recordDuration = normalizeRecordDuration(options?.durationSec);
+
     const body: Record<string, unknown> = {
       record_status: 'queued',
       record_format: format,
+      record_mode: recordMode,
+      record_duration: recordDuration,
       record_error: null,
       updated_at: updatedAt,
     };
 
     if (options) {
-      const scope = options.playbackScope ?? 'scenario';
-      const duration =
-        typeof options.durationSec === 'number' && Number.isFinite(options.durationSec)
-          ? Math.max(1, Math.min(600, Math.round(options.durationSec)))
-          : 30;
       const tempo =
         typeof options.tempo === 'number' && Number.isFinite(options.tempo) && options.tempo > 0
           ? Math.max(1, Math.min(999, Math.round(options.tempo)))
@@ -427,26 +451,20 @@ class PostgrestDraftRepository {
       const tmpSuffix = tempo !== undefined ? `&tmp=${tempo}` : '';
       const queryParams =
         options.queryParams ??
-        (scope === 'ending'
-          ? `mode=ending&duration=${duration}${tmpSuffix}`
-          : scope === 'all'
-            ? `mode=all&duration=${duration}${tmpSuffix}`
+        (recordMode === 'ending'
+          ? `mode=ending&duration=${recordDuration}${tmpSuffix}`
+          : recordMode === 'all'
+            ? `mode=all&duration=${recordDuration}${tmpSuffix}`
             : 'mode=cinema');
 
       if (this.discoveredDocumentColumns.has('record_params')) {
         body.record_params = queryParams;
       }
-      if (this.discoveredDocumentColumns.has('record_mode')) {
-        body.record_mode = scope === 'scenario' ? 'cinema' : scope;
-      }
-      if (this.discoveredDocumentColumns.has('record_duration')) {
-        body.record_duration = scope === 'scenario' ? null : duration;
-      }
       if (this.discoveredDocumentColumns.has('record_tempo')) {
-        body.record_tempo = scope === 'scenario' ? null : (tempo ?? null);
+        body.record_tempo = recordMode === 'cinema' ? null : (tempo ?? null);
       }
       if (this.discoveredDocumentColumns.has('record_tmp')) {
-        body.record_tmp = scope === 'scenario' ? null : (tempo ?? null);
+        body.record_tmp = recordMode === 'cinema' ? null : (tempo ?? null);
       }
     }
 
@@ -462,6 +480,8 @@ class PostgrestDraftRepository {
       return {
         recordStatus: 'queued',
         recordFormat: format,
+        recordMode,
+        recordDuration,
         recordError: null,
         updatedAt,
       };
@@ -474,6 +494,8 @@ class PostgrestDraftRepository {
         return {
           recordStatus: normalizeRecordStatus(row.record_status ?? 'queued'),
           recordFormat: normalizeRecordFormat(row.record_format ?? format),
+          recordMode: normalizeRecordMode(row.record_mode ?? recordMode),
+          recordDuration: normalizeRecordDuration(row.record_duration ?? recordDuration),
           recordError:
             typeof row.record_error === 'string' && row.record_error.trim()
               ? row.record_error
@@ -488,6 +510,8 @@ class PostgrestDraftRepository {
     return {
       recordStatus: 'queued',
       recordFormat: format,
+      recordMode,
+      recordDuration,
       recordError: null,
       updatedAt,
     };

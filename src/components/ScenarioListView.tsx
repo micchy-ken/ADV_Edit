@@ -113,8 +113,8 @@ export default function ScenarioListView({
 
   const parsedPopupDuration = useMemo(() => {
     const n = Number(popupDurationInput);
-    if (!Number.isFinite(n) || n <= 0) return 30;
-    return Math.max(1, Math.min(600, Math.round(n)));
+    if (!Number.isFinite(n)) return 30;
+    return Math.max(5, Math.min(600, Math.round(n)));
   }, [popupDurationInput]);
 
   const parsedPopupTempo = useMemo(() => {
@@ -133,10 +133,21 @@ export default function ScenarioListView({
   };
 
   const openInfoPopup = (draftId: string) => {
+    const target = drafts.find((d) => d.id === draftId);
+    const initialScope: PlaybackScope =
+      target?.recordMode === 'ending'
+        ? 'ending'
+        : target?.recordMode === 'all'
+          ? 'all'
+          : 'scenario';
+    const initialDuration =
+      typeof target?.recordDuration === 'number' && Number.isFinite(target.recordDuration)
+        ? Math.max(5, Math.min(600, Math.round(target.recordDuration)))
+        : 30;
     setInfoDraftId(draftId);
     setConfirmDeleteInPopup(false);
-    setPopupPlaybackScope('scenario');
-    setPopupDurationInput('30');
+    setPopupPlaybackScope(initialScope);
+    setPopupDurationInput(String(initialDuration));
     setPopupTempoInput('');
   };
 
@@ -582,7 +593,12 @@ export default function ScenarioListView({
                             status={draft.recordStatus}
                             currentFormat={draft.recordFormat}
                             queueingFormat={queueingRecordFormats[draft.id] ?? null}
-                            onQueue={(format) => onQueueRecording(draft.id, format)}
+                            onQueue={(format) =>
+                              onQueueRecording(draft.id, format, {
+                                recordMode: 'cinema',
+                                durationSec: draft.recordDuration,
+                              })
+                            }
                             size="sm"
                             iconOnly
                           />
@@ -706,7 +722,12 @@ export default function ScenarioListView({
                       status={draft.recordStatus}
                       currentFormat={draft.recordFormat}
                       queueingFormat={queueingRecordFormats[draft.id] ?? null}
-                      onQueue={(format) => onQueueRecording(draft.id, format)}
+                      onQueue={(format) =>
+                        onQueueRecording(draft.id, format, {
+                          recordMode: 'cinema',
+                          durationSec: draft.recordDuration,
+                        })
+                      }
                       size="md"
                       iconOnly
                     />
@@ -854,7 +875,7 @@ export default function ScenarioListView({
                         <input
                           id="info-popup-duration"
                           type="number"
-                          min={1}
+                          min={5}
                           max={600}
                           step={1}
                           value={popupDurationInput}
@@ -936,17 +957,24 @@ export default function ScenarioListView({
                     currentFormat={infoDraft.recordFormat}
                     queueingFormat={queueingRecordFormats[infoDraft.id] ?? null}
                     onQueue={(format) => {
-                      const queryParams =
+                      const recordMode =
                         popupPlaybackScope === 'ending'
-                          ? `mode=ending&duration=${parsedPopupDuration}${tmpQuerySuffix}`
+                          ? 'ending'
                           : popupPlaybackScope === 'all'
+                            ? 'all'
+                            : 'cinema';
+                      const queryParams =
+                        recordMode === 'ending'
+                          ? `mode=ending&duration=${parsedPopupDuration}${tmpQuerySuffix}`
+                          : recordMode === 'all'
                             ? `mode=all&duration=${parsedPopupDuration}${tmpQuerySuffix}`
                             : 'mode=cinema';
                       onQueueRecording(infoDraft.id, format, {
+                        recordMode,
                         playbackScope: popupPlaybackScope,
                         durationSec: parsedPopupDuration,
                         tempo: parsedPopupTempo,
-                        cinemaMode: popupPlaybackScope === 'scenario',
+                        cinemaMode: recordMode === 'cinema',
                         queryParams,
                       });
                     }}
