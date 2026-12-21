@@ -902,8 +902,8 @@ export default function ScenarioListView({
                     {popupPlaybackScope === 'scenario'
                       ? '?mode=cinema'
                       : popupPlaybackScope === 'ending'
-                        ? `?mode=cinema&mode=ending&duration=${parsedPopupDuration}${tmpQuerySuffix}`
-                        : `?mode=cinema&mode=all&duration=${parsedPopupDuration}${tmpQuerySuffix}`}
+                        ? `?mode=ending&duration=${parsedPopupDuration}${tmpQuerySuffix}`
+                        : `?mode=all&duration=${parsedPopupDuration}${tmpQuerySuffix}`}
                   </div>
                 </div>
 
@@ -938,15 +938,15 @@ export default function ScenarioListView({
                     onQueue={(format) => {
                       const queryParams =
                         popupPlaybackScope === 'ending'
-                          ? `mode=cinema&mode=ending&duration=${parsedPopupDuration}${tmpQuerySuffix}`
+                          ? `mode=ending&duration=${parsedPopupDuration}${tmpQuerySuffix}`
                           : popupPlaybackScope === 'all'
-                            ? `mode=cinema&mode=all&duration=${parsedPopupDuration}${tmpQuerySuffix}`
+                            ? `mode=all&duration=${parsedPopupDuration}${tmpQuerySuffix}`
                             : 'mode=cinema';
                       onQueueRecording(infoDraft.id, format, {
                         playbackScope: popupPlaybackScope,
                         durationSec: parsedPopupDuration,
                         tempo: parsedPopupTempo,
-                        cinemaMode: true,
+                        cinemaMode: popupPlaybackScope === 'scenario',
                         queryParams,
                       });
                     }}

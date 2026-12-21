@@ -428,9 +428,9 @@ class PostgrestDraftRepository {
       const queryParams =
         options.queryParams ??
         (scope === 'ending'
-          ? `mode=cinema&mode=ending&duration=${duration}${tmpSuffix}`
+          ? `mode=ending&duration=${duration}${tmpSuffix}`
           : scope === 'all'
-            ? `mode=cinema&mode=all&duration=${duration}${tmpSuffix}`
+            ? `mode=all&duration=${duration}${tmpSuffix}`
             : 'mode=cinema');
 
       if (this.discoveredDocumentColumns.has('record_params')) {
