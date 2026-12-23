@@ -221,7 +221,7 @@ function normalizeRecordResolution(value: unknown): RecordResolution {
 
 function normalizeRecordFps(value: unknown): RecordFps {
   const n = typeof value === 'number' ? value : Number(value);
-  return n === 30 ? 30 : 60;
+  return n === 60 ? 60 : 30;
 }
 
 function normalizeRecordJobStatus(value: unknown): RecordJobStatus {

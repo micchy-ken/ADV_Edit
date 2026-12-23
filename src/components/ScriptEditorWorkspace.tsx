@@ -107,14 +107,14 @@ export default function ScriptEditorWorkspace({
   const [selectedRecordResolution, setSelectedRecordResolution] = useState<RecordResolution>(
     draft.recordResolution
   );
-  const [selectedRecordFps, setSelectedRecordFps] = useState<RecordFps>(draft.recordFps);
+  const [selectedRecordFps, setSelectedRecordFps] = useState<RecordFps>(30);
 
   useEffect(() => {
     setSelectedRecordMode(draft.recordMode);
     setSelectedRecordDurationInput(String(draft.recordDuration));
     setSelectedRecordResolution(draft.recordResolution);
-    setSelectedRecordFps(draft.recordFps);
-  }, [draft.id, draft.recordMode, draft.recordDuration, draft.recordResolution, draft.recordFps]);
+    setSelectedRecordFps(30);
+  }, [draft.id, draft.recordMode, draft.recordDuration, draft.recordResolution]);
 
   const parsedRecordDuration = useMemo(() => {
     const n = Number(selectedRecordDurationInput);
@@ -180,14 +180,14 @@ export default function ScriptEditorWorkspace({
       </select>
       <select
         value={String(selectedRecordFps)}
-        onChange={(e) => setSelectedRecordFps(Number(e.target.value) === 30 ? 30 : 60)}
+        onChange={(e) => setSelectedRecordFps(Number(e.target.value) === 60 ? 60 : 30)}
         disabled={recordOptionsDisabled}
         aria-label="録画フレームレート"
-        title="フレームレート（60fps / 30fps）"
+        title="フレームレート（30fps / 60fps）"
         className="px-2 py-1 text-xs font-semibold bg-white border border-slate-300 rounded-md text-slate-800 disabled:opacity-60 cursor-pointer"
       >
-        <option value="60">60fps</option>
         <option value="30">30fps</option>
+        <option value="60">60fps</option>
       </select>
     </div>
   );

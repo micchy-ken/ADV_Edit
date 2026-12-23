@@ -106,7 +106,7 @@ export default function ScenarioListView({
   const [popupDurationInput, setPopupDurationInput] = useState<string>('30');
   const [popupTempoInput, setPopupTempoInput] = useState<string>('');
   const [popupResolution, setPopupResolution] = useState<RecordResolution>('1080p');
-  const [popupFps, setPopupFps] = useState<RecordFps>(60);
+  const [popupFps, setPopupFps] = useState<RecordFps>(30);
   const [lastArchivedInfo, setLastArchivedInfo] = useState<{
     id: string;
     title: string;
@@ -156,7 +156,7 @@ export default function ScenarioListView({
     setPopupDurationInput(String(initialDuration));
     setPopupTempoInput('');
     setPopupResolution(target?.recordResolution === '4k' ? '4k' : '1080p');
-    setPopupFps(target?.recordFps === 30 ? 30 : 60);
+    setPopupFps(30);
   };
 
   useEffect(() => {
@@ -606,7 +606,7 @@ export default function ScenarioListView({
                                 recordMode: 'cinema',
                                 durationSec: draft.recordDuration,
                                 resolution: draft.recordResolution,
-                                fps: draft.recordFps,
+                                fps: 30,
                               })
                             }
                             size="sm"
@@ -738,7 +738,7 @@ export default function ScenarioListView({
                           recordMode: 'cinema',
                           durationSec: draft.recordDuration,
                           resolution: draft.recordResolution,
-                          fps: draft.recordFps,
+                          fps: 30,
                         })
                       }
                       size="md"
@@ -950,11 +950,11 @@ export default function ScenarioListView({
                       <select
                         id="info-popup-fps"
                         value={String(popupFps)}
-                        onChange={(e) => setPopupFps(Number(e.target.value) === 30 ? 30 : 60)}
+                        onChange={(e) => setPopupFps(Number(e.target.value) === 60 ? 60 : 30)}
                         className="w-full px-3 py-2 text-sm font-semibold bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
                       >
+                        <option value="30">30fps（標準・高速）</option>
                         <option value="60">60fps（滑らか）</option>
-                        <option value="30">30fps（軽量・高速）</option>
                       </select>
                     </div>
                   </div>
