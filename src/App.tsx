@@ -36,15 +36,19 @@ import ScriptEditorWorkspace, { PreviewOverride } from './components/ScriptEdito
 import ProductionPreviewModal from './components/ProductionPreviewModal';
 import {
   AlertCircle,
+  Bell,
   Check,
+  CheckCircle2,
   ChevronDown,
   FileText,
   Film,
   KeyRound,
   Layers,
+  Loader2,
   PenLine,
   Play,
   RefreshCw,
+  X,
 } from 'lucide-react';
 
 type AppView = 'picker' | 'list' | 'editor';
@@ -65,7 +69,18 @@ interface PreviewSession {
   previewLabel?: string;
 }
 
+interface RecordNotice {
+  id: string;
+  draftId: string;
+  title: string;
+  status: 'done' | 'failed';
+  recordFile: string | null;
+  recordError: string | null;
+}
+
 const AUTO_SAVE_DELAY_MS = 1000;
+const RECORD_STATUS_POLL_INTERVAL_MS = 10000;
+const DEFAULT_DOCUMENT_TITLE = 'ADV シナリオエディター';
 
 export default function App() {
   const [playerTargetId, setPlayerTargetId] = useState<PlayerTargetId>(() =>
@@ -122,16 +137,48 @@ export default function App() {
     type: 'success' | 'error';
     message: string;
   } | null>(null);
+  const [recordNotices, setRecordNotices] = useState<RecordNotice[]>([]);
+  const [isPollingRecordStatus, setIsPollingRecordStatus] = useState<boolean>(false);
+  const [notificationPermission, setNotificationPermission] = useState<
+    NotificationPermission | 'unsupported'
+  >(() =>
+    typeof window !== 'undefined' && 'Notification' in window
+      ? Notification.permission
+      : 'unsupported'
+  );
   const syncRequestIdRef = useRef<number>(0);
   const syncNoticeTimerRef = useRef<number | null>(null);
 
   const debounceTimerRef = useRef<number | null>(null);
   const pendingSaveRef = useRef<PendingSavePayload | null>(null);
+  const draftsRef = useRef<EditorDraft[]>(drafts);
+  draftsRef.current = drafts;
 
   const activeDraft = useMemo(
     () => drafts.find((d) => d.id === activeDraftId) ?? null,
     [drafts, activeDraftId]
   );
+
+  const activeRecordingDrafts = useMemo(
+    () => drafts.filter((d) => d.recordStatus === 'queued' || d.recordStatus === 'recording'),
+    [drafts]
+  );
+
+  const activeRecordingIdsKey = useMemo(
+    () =>
+      activeRecordingDrafts
+        .map((d) => d.id)
+        .sort()
+        .join(','),
+    [activeRecordingDrafts]
+  );
+
+  const recordingCount = useMemo(
+    () => activeRecordingDrafts.filter((d) => d.recordStatus === 'recording').length,
+    [activeRecordingDrafts]
+  );
+
+  const queuedCount = activeRecordingDrafts.length - recordingCount;
 
   const previewDraft = useMemo(
     () => (previewSession ? drafts.find((d) => d.id === previewSession.draftId) ?? null : null),
@@ -145,6 +192,115 @@ export default function App() {
     setCanDismissKeyModal(false);
     setShowKeyModal(true);
   }, []);
+
+  const handleRequestDesktopNotification = useCallback(async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    try {
+      const perm = await Notification.requestPermission();
+      setNotificationPermission(perm);
+    } catch {
+      // Ignore permission prompt errors
+    }
+  }, []);
+
+  const pollActiveRecordingStatuses = useCallback(async () => {
+    const ids = activeRecordingIdsKey ? activeRecordingIdsKey.split(',') : [];
+    if (ids.length === 0) return;
+
+    setIsPollingRecordStatus(true);
+    try {
+      const snapshots = await draftRepository.fetchRecordStatuses(ids);
+      if (snapshots.length === 0) return;
+
+      const snapshotMap = new Map(snapshots.map((s) => [s.id, s]));
+      const newlyFinished: RecordNotice[] = [];
+
+      for (const prevDraft of draftsRef.current) {
+        const snap = snapshotMap.get(prevDraft.id);
+        if (!snap) continue;
+        const wasActive =
+          prevDraft.recordStatus === 'queued' || prevDraft.recordStatus === 'recording';
+        if (wasActive && (snap.recordStatus === 'done' || snap.recordStatus === 'failed')) {
+          newlyFinished.push({
+            id: `${prevDraft.id}-${snap.recordedAt || Date.now()}`,
+            draftId: prevDraft.id,
+            title: prevDraft.title,
+            status: snap.recordStatus,
+            recordFile: snap.recordFile,
+            recordError: snap.recordError,
+          });
+        }
+      }
+
+      setDrafts((prev) => {
+        let changed = false;
+        const next = prev.map((d) => {
+          const snap = snapshotMap.get(d.id);
+          if (!snap) return d;
+          if (
+            d.recordStatus === snap.recordStatus &&
+            d.recordFormat === snap.recordFormat &&
+            d.recordMode === snap.recordMode &&
+            d.recordDuration === snap.recordDuration &&
+            d.recordResolution === snap.recordResolution &&
+            d.recordFps === snap.recordFps &&
+            d.recordFile === snap.recordFile &&
+            d.recordError === snap.recordError &&
+            d.recordedAt === snap.recordedAt
+          ) {
+            return d;
+          }
+          changed = true;
+          return {
+            ...d,
+            recordStatus: snap.recordStatus,
+            recordFormat: snap.recordFormat,
+            recordMode: snap.recordMode,
+            recordDuration: snap.recordDuration,
+            recordResolution: snap.recordResolution,
+            recordFps: snap.recordFps,
+            recordFile: snap.recordFile,
+            recordError: snap.recordError,
+            recordedAt: snap.recordedAt,
+          };
+        });
+        return changed ? next : prev;
+      });
+
+      if (newlyFinished.length > 0) {
+        setRecordNotices((prev) => [...newlyFinished, ...prev].slice(0, 5));
+
+        if (
+          typeof window !== 'undefined' &&
+          'Notification' in window &&
+          Notification.permission === 'granted'
+        ) {
+          for (const notice of newlyFinished) {
+            try {
+              const titleText =
+                notice.status === 'done'
+                  ? `録画完了: ${notice.title}`
+                  : `録画失敗: ${notice.title}`;
+              const bodyText =
+                notice.status === 'done'
+                  ? notice.recordFile || 'MP4 の書き出しが完了しました。'
+                  : notice.recordError || '録画中にエラーが発生しました。';
+              new Notification(titleText, { body: bodyText });
+            } catch {
+              // Ignore notification creation errors
+            }
+          }
+        }
+      }
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      }
+      // Transient polling failures are ignored; next interval retries cleanly
+    } finally {
+      setIsPollingRecordStatus(false);
+    }
+  }, [activeRecordingIdsKey, triggerUnauthorizedPrompt]);
 
   const showSyncNotice = useCallback((type: 'success' | 'error', message: string) => {
     if (syncNoticeTimerRef.current !== null) {
@@ -322,6 +478,42 @@ export default function App() {
       loadDocuments();
     }
   }, [hasAccessKey, loadDocuments]);
+
+  // Automatically poll PostgREST while any draft is queued or recording (no reload needed)
+  useEffect(() => {
+    if (!hasAccessKey || !activeRecordingIdsKey) return;
+
+    const intervalId = window.setInterval(() => {
+      void pollActiveRecordingStatuses();
+    }, RECORD_STATUS_POLL_INTERVAL_MS);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void pollActiveRecordingStatuses();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [hasAccessKey, activeRecordingIdsKey, pollActiveRecordingStatuses]);
+
+  // Reflect live recording / completion state in browser tab title
+  useEffect(() => {
+    if (recordingCount > 0) {
+      document.title = `🔴 録画中 (${recordingCount}件) | ${DEFAULT_DOCUMENT_TITLE}`;
+    } else if (queuedCount > 0) {
+      document.title = `⏳ 録画待ち (${queuedCount}件) | ${DEFAULT_DOCUMENT_TITLE}`;
+    } else if (recordNotices.some((n) => n.status === 'done')) {
+      document.title = `✅ 録画完了 | ${DEFAULT_DOCUMENT_TITLE}`;
+    } else if (recordNotices.some((n) => n.status === 'failed')) {
+      document.title = `⚠️ 録画失敗 | ${DEFAULT_DOCUMENT_TITLE}`;
+    } else {
+      document.title = DEFAULT_DOCUMENT_TITLE;
+    }
+  }, [recordingCount, queuedCount, recordNotices]);
 
   // Re-detect every draft's assetId whenever scenarios update (after initial GitHub sync, manual sync, or target switch)
   useEffect(() => {
@@ -1007,6 +1199,50 @@ export default function App() {
         </div>
       )}
 
+      {/* Active Recording Auto-Monitor Bar (visible only while queued / recording) */}
+      {activeRecordingDrafts.length > 0 && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="bg-sky-50 border-b border-sky-200 px-3 sm:px-5 py-2 text-xs text-sky-950 flex flex-wrap items-center justify-between gap-2 shrink-0"
+        >
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <Loader2 className="w-3.5 h-3.5 text-sky-700 animate-spin shrink-0" />
+            <span className="font-semibold whitespace-nowrap">
+              {recordingCount > 0 ? `録画中 ${recordingCount}件` : ''}
+              {recordingCount > 0 && queuedCount > 0 ? ' · ' : ''}
+              {queuedCount > 0 ? `録画待ち ${queuedCount}件` : ''}
+            </span>
+            <span className="text-sky-800 truncate max-w-md">
+              （{activeRecordingDrafts.map((d) => `「${d.title}」`).join('、')} — 10秒ごとに自動更新中）
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {notificationPermission === 'default' && (
+              <button
+                type="button"
+                onClick={handleRequestDesktopNotification}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-sky-900 bg-white border border-sky-300 rounded-md hover:bg-sky-100 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Bell className="w-3.5 h-3.5" />
+                <span>完了をデスクトップ通知</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void pollActiveRecordingStatuses()}
+              disabled={isPollingRecordStatus}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-sky-900 bg-white border border-sky-300 rounded-md hover:bg-sky-100 disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${isPollingRecordStatus ? 'animate-spin' : ''}`}
+              />
+              <span>今すぐ確認</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Main Content */}
       <div className="flex-1 min-h-0">
         {view === 'picker' ? (
@@ -1096,6 +1332,62 @@ export default function App() {
           onCancel={canDismissKeyModal ? () => setShowKeyModal(false) : undefined}
         />
       )}
+      {/* Recording Completion / Failure Notification Toasts */}
+      {recordNotices.length > 0 && (
+        <div
+          aria-live="polite"
+          className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)]"
+        >
+          {recordNotices.map((notice) => (
+            <div
+              key={notice.id}
+              role="status"
+              className={`rounded-xl border shadow-xl px-4 py-3 flex items-start gap-3 ${
+                notice.status === 'done'
+                  ? 'bg-emerald-950 text-white border-emerald-700'
+                  : 'bg-red-50 text-red-950 border-red-300'
+              }`}
+            >
+              {notice.status === 'done' ? (
+                <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+              ) : (
+                <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+              )}
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <p className="text-xs font-bold">
+                  {notice.status === 'done' ? '録画が完了しました' : '録画に失敗しました'}
+                </p>
+                <p className="text-xs font-medium truncate opacity-95">{notice.title}</p>
+                {notice.status === 'done' && notice.recordFile && (
+                  <p className="text-[11px] font-mono text-emerald-200 truncate">
+                    {notice.recordFile}
+                  </p>
+                )}
+                {notice.status === 'failed' && notice.recordError && (
+                  <p className="text-[11px] text-red-800 break-words line-clamp-2">
+                    {notice.recordError}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setRecordNotices((prev) => prev.filter((item) => item.id !== notice.id))
+                }
+                aria-label="通知を閉じる"
+                className={`p-1 rounded-md transition-colors cursor-pointer shrink-0 ${
+                  notice.status === 'done'
+                    ? 'text-emerald-300 hover:text-white hover:bg-emerald-900'
+                    : 'text-red-500 hover:text-red-900 hover:bg-red-100'
+                }`}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Manual Asset Sync Feedback Toast */}
       {syncNotice && (
         <button

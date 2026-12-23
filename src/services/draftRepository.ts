@@ -315,6 +315,19 @@ async function postgrestFetch(
   return response;
 }
 
+export interface RecordStatusSnapshot {
+  id: string;
+  recordStatus: RecordStatus;
+  recordFormat: RecordFormat;
+  recordMode: RecordMode;
+  recordDuration: number;
+  recordResolution: RecordResolution;
+  recordFps: RecordFps;
+  recordFile: string | null;
+  recordError: string | null;
+  recordedAt: string | null;
+}
+
 class PostgrestDraftRepository {
   private discoveredDocumentColumns = new Set<string>();
 
@@ -334,6 +347,61 @@ class PostgrestDraftRepository {
     }
 
     return rows.map((row) => mapDocumentToDraft(row, scenarios));
+  }
+
+  async fetchRecordStatuses(ids: string[]): Promise<RecordStatusSnapshot[]> {
+    const validIds = ids
+      .map((id) => id.trim())
+      .filter((id) => /^[0-9a-fA-F-]+$/.test(id));
+    if (validIds.length === 0) return [];
+
+    const columns = [
+      'id',
+      'record_status',
+      'record_format',
+      'record_mode',
+      'record_duration',
+      'record_file',
+      'record_error',
+      'recorded_at',
+    ];
+    if (this.discoveredDocumentColumns.has('record_resolution')) {
+      columns.push('record_resolution');
+    }
+    if (this.discoveredDocumentColumns.has('record_fps')) {
+      columns.push('record_fps');
+    }
+
+    const res = await postgrestFetch(
+      `/documents?select=${columns.join(',')}&id=in.(${validIds.join(',')})`,
+      { method: 'GET' }
+    );
+    const rows = (await res.json()) as Partial<DocumentRecord>[];
+    if (!Array.isArray(rows)) return [];
+
+    return rows
+      .filter((row): row is Partial<DocumentRecord> & { id: string } => Boolean(row && row.id))
+      .map((row) => ({
+        id: row.id,
+        recordStatus: normalizeRecordStatus(row.record_status),
+        recordFormat: normalizeRecordFormat(row.record_format),
+        recordMode: normalizeRecordMode(row.record_mode),
+        recordDuration: normalizeRecordDuration(row.record_duration),
+        recordResolution: normalizeRecordResolution(row.record_resolution),
+        recordFps: normalizeRecordFps(row.record_fps),
+        recordFile:
+          typeof row.record_file === 'string' && row.record_file.trim()
+            ? row.record_file
+            : null,
+        recordError:
+          typeof row.record_error === 'string' && row.record_error.trim()
+            ? row.record_error
+            : null,
+        recordedAt:
+          typeof row.recorded_at === 'string' && row.recorded_at.trim()
+            ? row.recorded_at
+            : null,
+      }));
   }
 
   async create(
