@@ -46,6 +46,7 @@ interface ScenarioListViewProps {
   isLoadingDrafts: boolean;
   draftsError: string | null;
   queueingRecordFormats: Record<string, RecordFormat>;
+  allowMultipleRecordQueue?: boolean;
   onPlayDraft: (
     draftId: string,
     mode?: PlayerPlaybackMode,
@@ -85,6 +86,7 @@ export default function ScenarioListView({
   isLoadingDrafts,
   draftsError,
   queueingRecordFormats,
+  allowMultipleRecordQueue = false,
   onPlayDraft,
   onOpenDraft,
   onQueueRecording,
@@ -609,6 +611,7 @@ export default function ScenarioListView({
                             }
                             size="sm"
                             iconOnly
+                            allowMultiple={allowMultipleRecordQueue}
                           />
 
                           {scope === 'active' ? (
@@ -740,6 +743,7 @@ export default function ScenarioListView({
                       }
                       size="md"
                       iconOnly
+                      allowMultiple={allowMultipleRecordQueue}
                     />
                     {scope === 'active' ? (
                       <button
@@ -1031,6 +1035,7 @@ export default function ScenarioListView({
                       });
                     }}
                     size="md"
+                    allowMultiple={allowMultipleRecordQueue}
                   />
                 </div>
               </div>

@@ -53,6 +53,7 @@ interface ScriptEditorWorkspaceProps {
   saveError: string | null;
   queueingRecordFormat: RecordFormat | null;
   recordQueueError: string | null;
+  allowMultipleRecordQueue?: boolean;
   onUpdateDraft: (patch: Partial<Pick<EditorDraft, 'title' | 'assetId' | 'content'>>) => void;
   onManualSave: () => void;
   onOpenPreview: (override?: PreviewOverride, mode?: PlayerPlaybackMode) => void;
@@ -81,6 +82,7 @@ export default function ScriptEditorWorkspace({
   saveError,
   queueingRecordFormat,
   recordQueueError,
+  allowMultipleRecordQueue = false,
   onUpdateDraft,
   onManualSave,
   onOpenPreview,
@@ -124,10 +126,11 @@ export default function ScriptEditorWorkspace({
     });
   };
 
-  const recordOptionsDisabled =
-    draft.recordStatus === 'queued' ||
-    draft.recordStatus === 'recording' ||
-    queueingRecordFormat !== null;
+  const recordOptionsDisabled = allowMultipleRecordQueue
+    ? queueingRecordFormat !== null
+    : draft.recordStatus === 'queued' ||
+      draft.recordStatus === 'recording' ||
+      queueingRecordFormat !== null;
 
   const recordModeControls = (
     <div className="inline-flex flex-wrap items-center gap-1.5">
@@ -417,6 +420,7 @@ export default function ScriptEditorWorkspace({
               queueingFormat={queueingRecordFormat}
               onQueue={handleQueueWithRecordOptions}
               size="sm"
+              allowMultiple={allowMultipleRecordQueue}
             />
           </div>
         </div>
@@ -532,6 +536,7 @@ export default function ScriptEditorWorkspace({
               queueingFormat={queueingRecordFormat}
               onQueue={handleQueueWithRecordOptions}
               size="md"
+              allowMultiple={allowMultipleRecordQueue}
             />
           </div>
         </div>

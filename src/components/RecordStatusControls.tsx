@@ -218,6 +218,7 @@ interface RecordQueueButtonsProps {
   onQueue: (format: RecordFormat) => void;
   size?: 'sm' | 'md';
   iconOnly?: boolean;
+  allowMultiple?: boolean;
 }
 
 const FORMAT_OPTIONS: {
@@ -247,9 +248,12 @@ export function RecordQueueButtons({
   onQueue,
   size = 'sm',
   iconOnly = false,
+  allowMultiple = false,
 }: RecordQueueButtonsProps) {
   const isQueueing = Boolean(queueingFormat);
-  const isLocked = isQueueing || status === 'queued' || status === 'recording';
+  const isLocked = allowMultiple
+    ? isQueueing
+    : isQueueing || status === 'queued' || status === 'recording';
   const activeFormat: RecordFormat = queueingFormat ?? currentFormat;
 
   const sizeClass = iconOnly
@@ -267,7 +271,7 @@ export function RecordQueueButtons({
       {FORMAT_OPTIONS.map((opt) => {
         const isActiveLocked = isLocked && activeFormat === opt.format;
 
-        let buttonLabel = opt.actionLabel;
+        let buttonLabel = allowMultiple ? `${opt.shortName}を予約` : opt.actionLabel;
         if (isActiveLocked) {
           if (isQueueing) {
             buttonLabel = `予約中...（${opt.shortName}）`;
@@ -277,20 +281,26 @@ export function RecordQueueButtons({
             buttonLabel = `予約済み（${opt.shortName}）`;
           }
         } else if (isLocked) {
-          buttonLabel = status === 'recording' ? '録画中' : '予約済み';
+          buttonLabel = isQueueing
+            ? '予約中...'
+            : status === 'recording'
+              ? '録画中'
+              : '予約済み';
         }
 
         const colorClass = !isLocked
           ? 'bg-rose-600 hover:bg-rose-700 text-white border border-rose-600 cursor-pointer'
           : isActiveLocked
-            ? status === 'recording'
+            ? status === 'recording' && !allowMultiple
               ? 'bg-sky-50 text-sky-700 border border-sky-300 cursor-not-allowed'
               : 'bg-amber-50 text-amber-800 border border-amber-300 cursor-not-allowed'
             : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed';
 
         const activeFormatLabel = getRecordFormatLabel(activeFormat);
         const titleText = !isLocked
-          ? `${opt.actionLabel}（${opt.resolutionHint}）`
+          ? allowMultiple
+            ? `${opt.shortName}で録画予約を追加（${opt.resolutionHint}・複数予約可）`
+            : `${opt.actionLabel}（${opt.resolutionHint}）`
           : isQueueing
             ? `予約中...（${activeFormatLabel}）`
             : status === 'recording'
@@ -305,9 +315,9 @@ export function RecordQueueButtons({
           );
 
         const renderedIcon =
-          isActiveLocked && (isQueueing || status === 'recording') ? (
+          isActiveLocked && (isQueueing || (!allowMultiple && status === 'recording')) ? (
             <Loader2 className={`${iconSizeClass} animate-spin`} />
-          ) : isActiveLocked && status === 'queued' && !iconOnly ? (
+          ) : isActiveLocked && !allowMultiple && status === 'queued' && !iconOnly ? (
             <Clock className={iconSizeClass} />
           ) : (
             formatIcon

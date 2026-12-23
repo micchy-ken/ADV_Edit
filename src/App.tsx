@@ -9,6 +9,7 @@ import {
   EditorDraft,
   PlayerPlaybackMode,
   RecordFormat,
+  RecordJob,
   RecordQueueOptions,
   SaveStatus,
   ScenarioConfig,
@@ -33,6 +34,7 @@ import AccessKeyScreen from './components/AccessKeyScreen';
 import AssetPicker from './components/AssetPicker';
 import ScenarioListView from './components/ScenarioListView';
 import ScriptEditorWorkspace, { PreviewOverride } from './components/ScriptEditorWorkspace';
+import RecordQueueView, { formatDurationJapanese } from './components/RecordQueueView';
 import ProductionPreviewModal from './components/ProductionPreviewModal';
 import {
   AlertCircle,
@@ -44,6 +46,7 @@ import {
   Film,
   KeyRound,
   Layers,
+  ListVideo,
   Loader2,
   PenLine,
   Play,
@@ -51,7 +54,7 @@ import {
   X,
 } from 'lucide-react';
 
-type AppView = 'picker' | 'list' | 'editor';
+type AppView = 'picker' | 'list' | 'editor' | 'queue';
 
 interface PendingSavePayload {
   id: string;
@@ -76,6 +79,7 @@ interface RecordNotice {
   status: 'done' | 'failed';
   recordFile: string | null;
   recordError: string | null;
+  qualitySummary?: string;
 }
 
 const AUTO_SAVE_DELAY_MS = 1000;
@@ -138,6 +142,10 @@ export default function App() {
     message: string;
   } | null>(null);
   const [recordNotices, setRecordNotices] = useState<RecordNotice[]>([]);
+  const [recordJobs, setRecordJobs] = useState<RecordJob[]>([]);
+  const [recordJobsAvailable, setRecordJobsAvailable] = useState<boolean>(false);
+  const [isLoadingRecordJobs, setIsLoadingRecordJobs] = useState<boolean>(false);
+  const [recordJobsError, setRecordJobsError] = useState<string | null>(null);
   const [isPollingRecordStatus, setIsPollingRecordStatus] = useState<boolean>(false);
   const [notificationPermission, setNotificationPermission] = useState<
     NotificationPermission | 'unsupported'
@@ -153,10 +161,17 @@ export default function App() {
   const pendingSaveRef = useRef<PendingSavePayload | null>(null);
   const draftsRef = useRef<EditorDraft[]>(drafts);
   draftsRef.current = drafts;
+  const recordJobsRef = useRef<RecordJob[]>(recordJobs);
+  recordJobsRef.current = recordJobs;
 
   const activeDraft = useMemo(
     () => drafts.find((d) => d.id === activeDraftId) ?? null,
     [drafts, activeDraftId]
+  );
+
+  const activeRecordJobs = useMemo(
+    () => recordJobs.filter((j) => j.status === 'queued' || j.status === 'recording'),
+    [recordJobs]
   );
 
   const activeRecordingDrafts = useMemo(
@@ -173,12 +188,28 @@ export default function App() {
     [activeRecordingDrafts]
   );
 
-  const recordingCount = useMemo(
-    () => activeRecordingDrafts.filter((d) => d.recordStatus === 'recording').length,
-    [activeRecordingDrafts]
-  );
+  const recordingCount = useMemo(() => {
+    if (recordJobsAvailable && activeRecordJobs.length > 0) {
+      return activeRecordJobs.filter((j) => j.status === 'recording').length;
+    }
+    return activeRecordingDrafts.filter((d) => d.recordStatus === 'recording').length;
+  }, [recordJobsAvailable, activeRecordJobs, activeRecordingDrafts]);
 
-  const queuedCount = activeRecordingDrafts.length - recordingCount;
+  const queuedCount = useMemo(() => {
+    if (recordJobsAvailable && activeRecordJobs.length > 0) {
+      return activeRecordJobs.filter((j) => j.status === 'queued').length;
+    }
+    return activeRecordingDrafts.filter((d) => d.recordStatus === 'queued').length;
+  }, [recordJobsAvailable, activeRecordJobs, activeRecordingDrafts]);
+
+  const activeMonitorItems = useMemo(() => {
+    if (recordJobsAvailable && activeRecordJobs.length > 0) {
+      return activeRecordJobs.map((j) => ({ id: j.id, title: j.title }));
+    }
+    return activeRecordingDrafts.map((d) => ({ id: d.id, title: d.title }));
+  }, [recordJobsAvailable, activeRecordJobs, activeRecordingDrafts]);
+
+  const hasActiveRecordings = activeRecordJobs.length > 0 || activeRecordingDrafts.length > 0;
 
   const previewDraft = useMemo(
     () => (previewSession ? drafts.find((d) => d.id === previewSession.draftId) ?? null : null),
@@ -203,32 +234,131 @@ export default function App() {
     }
   }, []);
 
+  const loadRecordJobs = useCallback(
+    async (options?: { accessKeyOverride?: string; detectCompletions?: boolean }) => {
+      setIsLoadingRecordJobs(true);
+      setRecordJobsError(null);
+      try {
+        const result = await draftRepository.listRecordJobs(100, options?.accessKeyOverride);
+        setRecordJobsAvailable(result.available);
+        if (!result.available) {
+          setRecordJobs([]);
+          return result;
+        }
+
+        if (options?.detectCompletions && recordJobsRef.current.length > 0) {
+          const prevById = new Map<string, RecordJob>(
+            recordJobsRef.current.map((j) => [j.id, j] as const)
+          );
+          const newlyFinished: RecordNotice[] = [];
+          for (const nextJob of result.jobs) {
+            const prevJob = prevById.get(nextJob.id);
+            if (!prevJob) continue;
+            const wasActive = prevJob.status === 'queued' || prevJob.status === 'recording';
+            if (wasActive && (nextJob.status === 'done' || nextJob.status === 'failed')) {
+              const resLabel = nextJob.resolution === '4k' ? '4K' : '1080p';
+              const elapsedLabel =
+                nextJob.elapsedSec !== null
+                  ? ` · 実時間 ${formatDurationJapanese(nextJob.elapsedSec)}`
+                  : '';
+              newlyFinished.push({
+                id: `job-${nextJob.id}-${nextJob.finishedAt || Date.now()}`,
+                draftId: nextJob.documentId,
+                title: nextJob.title,
+                status: nextJob.status,
+                recordFile: nextJob.outputFile,
+                recordError: nextJob.errorMessage,
+                qualitySummary: `${resLabel} / ${nextJob.fps}fps${elapsedLabel}`,
+              });
+            }
+          }
+
+          if (newlyFinished.length > 0) {
+            setRecordNotices((prev) => [...newlyFinished, ...prev].slice(0, 6));
+            if (
+              typeof window !== 'undefined' &&
+              'Notification' in window &&
+              Notification.permission === 'granted'
+            ) {
+              for (const notice of newlyFinished) {
+                try {
+                  const titleText =
+                    notice.status === 'done'
+                      ? `録画完了: ${notice.title}`
+                      : `録画失敗: ${notice.title}`;
+                  const bodyText =
+                    notice.status === 'done'
+                      ? [notice.qualitySummary, notice.recordFile]
+                          .filter(Boolean)
+                          .join('\n') || 'MP4 の書き出しが完了しました。'
+                      : notice.recordError || '録画中にエラーが発生しました。';
+                  new Notification(titleText, { body: bodyText });
+                } catch {
+                  // Ignore notification errors
+                }
+              }
+            }
+          }
+        }
+
+        setRecordJobs(result.jobs);
+        return result;
+      } catch (err: unknown) {
+        if (err instanceof UnauthorizedError) {
+          if (options?.accessKeyOverride) throw err;
+          triggerUnauthorizedPrompt(err.message);
+          return null;
+        }
+        const msg =
+          err instanceof Error ? err.message : '録画キューの取得に失敗しました。';
+        setRecordJobsError(msg);
+        return null;
+      } finally {
+        setIsLoadingRecordJobs(false);
+      }
+    },
+    [triggerUnauthorizedPrompt]
+  );
+
   const pollActiveRecordingStatuses = useCallback(async () => {
     const ids = activeRecordingIdsKey ? activeRecordingIdsKey.split(',') : [];
-    if (ids.length === 0) return;
+    const shouldPollJobs = recordJobsAvailable || view === 'queue';
+    if (!shouldPollJobs && ids.length === 0) return;
 
     setIsPollingRecordStatus(true);
     try {
+      let handledByJobs = false;
+      if (shouldPollJobs) {
+        const res = await loadRecordJobs({ detectCompletions: true });
+        if (res?.available) {
+          handledByJobs = true;
+        }
+      }
+
+      if (ids.length === 0) return;
+
       const snapshots = await draftRepository.fetchRecordStatuses(ids);
       if (snapshots.length === 0) return;
 
       const snapshotMap = new Map(snapshots.map((s) => [s.id, s]));
       const newlyFinished: RecordNotice[] = [];
 
-      for (const prevDraft of draftsRef.current) {
-        const snap = snapshotMap.get(prevDraft.id);
-        if (!snap) continue;
-        const wasActive =
-          prevDraft.recordStatus === 'queued' || prevDraft.recordStatus === 'recording';
-        if (wasActive && (snap.recordStatus === 'done' || snap.recordStatus === 'failed')) {
-          newlyFinished.push({
-            id: `${prevDraft.id}-${snap.recordedAt || Date.now()}`,
-            draftId: prevDraft.id,
-            title: prevDraft.title,
-            status: snap.recordStatus,
-            recordFile: snap.recordFile,
-            recordError: snap.recordError,
-          });
+      if (!handledByJobs) {
+        for (const prevDraft of draftsRef.current) {
+          const snap = snapshotMap.get(prevDraft.id);
+          if (!snap) continue;
+          const wasActive =
+            prevDraft.recordStatus === 'queued' || prevDraft.recordStatus === 'recording';
+          if (wasActive && (snap.recordStatus === 'done' || snap.recordStatus === 'failed')) {
+            newlyFinished.push({
+              id: `${prevDraft.id}-${snap.recordedAt || Date.now()}`,
+              draftId: prevDraft.id,
+              title: prevDraft.title,
+              status: snap.recordStatus,
+              recordFile: snap.recordFile,
+              recordError: snap.recordError,
+            });
+          }
         }
       }
 
@@ -268,7 +398,7 @@ export default function App() {
       });
 
       if (newlyFinished.length > 0) {
-        setRecordNotices((prev) => [...newlyFinished, ...prev].slice(0, 5));
+        setRecordNotices((prev) => [...newlyFinished, ...prev].slice(0, 6));
 
         if (
           typeof window !== 'undefined' &&
@@ -300,7 +430,7 @@ export default function App() {
     } finally {
       setIsPollingRecordStatus(false);
     }
-  }, [activeRecordingIdsKey, triggerUnauthorizedPrompt]);
+  }, [activeRecordingIdsKey, loadRecordJobs, recordJobsAvailable, triggerUnauthorizedPrompt, view]);
 
   const showSyncNotice = useCallback((type: 'success' | 'error', message: string) => {
     if (syncNoticeTimerRef.current !== null) {
@@ -476,12 +606,14 @@ export default function App() {
   useEffect(() => {
     if (hasAccessKey) {
       loadDocuments();
+      loadRecordJobs();
     }
-  }, [hasAccessKey, loadDocuments]);
+  }, [hasAccessKey, loadDocuments, loadRecordJobs]);
 
-  // Automatically poll PostgREST while any draft is queued or recording (no reload needed)
+  // Automatically poll PostgREST while any recording is queued/running or when viewing the queue
   useEffect(() => {
-    if (!hasAccessKey || !activeRecordingIdsKey) return;
+    if (!hasAccessKey) return;
+    if (!hasActiveRecordings && view !== 'queue') return;
 
     const intervalId = window.setInterval(() => {
       void pollActiveRecordingStatuses();
@@ -498,7 +630,7 @@ export default function App() {
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [hasAccessKey, activeRecordingIdsKey, pollActiveRecordingStatuses]);
+  }, [hasAccessKey, hasActiveRecordings, view, pollActiveRecordingStatuses]);
 
   // Reflect live recording / completion state in browser tab title
   useEffect(() => {
@@ -748,7 +880,12 @@ export default function App() {
   ) => {
     const target = drafts.find((d) => d.id === draftId);
     if (!target) return;
-    if (target.recordStatus === 'queued' || target.recordStatus === 'recording') return;
+    if (
+      !recordJobsAvailable &&
+      (target.recordStatus === 'queued' || target.recordStatus === 'recording')
+    ) {
+      return;
+    }
     if (queueingRecordFormats[draftId]) return;
 
     setDraftsError(null);
@@ -761,28 +898,59 @@ export default function App() {
         await flushPendingSave();
       }
 
-      const result = await draftRepository.queueRecording(draftId, format, options);
-      setDrafts((prev) =>
-        prev
-          .map((d) =>
+      if (recordJobsAvailable) {
+        const createdJob = await draftRepository.enqueueRecordJob(
+          draftId,
+          target.title,
+          format,
+          options
+        );
+        setRecordJobs((prev) => [createdJob, ...prev]);
+        setDrafts((prev) =>
+          prev.map((d) =>
             d.id === draftId
               ? {
                   ...d,
-                  recordStatus: result.recordStatus,
-                  recordFormat: result.recordFormat,
-                  recordMode: result.recordMode,
-                  recordDuration: result.recordDuration,
-                  recordResolution: result.recordResolution,
-                  recordFps: result.recordFps,
-                  recordError: result.recordError,
-                  updatedAt: result.updatedAt,
+                  recordStatus: d.recordStatus === 'recording' ? 'recording' : 'queued',
+                  recordFormat: createdJob.format,
+                  recordMode: createdJob.mode,
+                  recordDuration: createdJob.duration,
+                  recordResolution: createdJob.resolution,
+                  recordFps: createdJob.fps,
                 }
               : d
           )
-          .sort(
-            (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-          )
-      );
+        );
+        const fmtLabel = format === 'horizontal' ? 'PC用' : 'スマホ用';
+        const resLabel = createdJob.resolution === '4k' ? '4K' : '1080p';
+        showSyncNotice(
+          'success',
+          `「${target.title}」を録画予約しました（${fmtLabel} / ${resLabel} / ${createdJob.fps}fps）`
+        );
+      } else {
+        const result = await draftRepository.queueRecording(draftId, format, options);
+        setDrafts((prev) =>
+          prev
+            .map((d) =>
+              d.id === draftId
+                ? {
+                    ...d,
+                    recordStatus: result.recordStatus,
+                    recordFormat: result.recordFormat,
+                    recordMode: result.recordMode,
+                    recordDuration: result.recordDuration,
+                    recordResolution: result.recordResolution,
+                    recordFps: result.recordFps,
+                    recordError: result.recordError,
+                    updatedAt: result.updatedAt,
+                  }
+                : d
+            )
+            .sort(
+              (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+            )
+        );
+      }
     } catch (err: unknown) {
       if (err instanceof UnauthorizedError) {
         triggerUnauthorizedPrompt(err.message);
@@ -798,6 +966,54 @@ export default function App() {
         return next;
       });
     }
+  };
+
+  const handleCancelRecordJob = async (jobId: string) => {
+    try {
+      await draftRepository.cancelRecordJob(jobId);
+      setRecordJobs((prev) =>
+        prev.map((j) =>
+          j.id === jobId
+            ? { ...j, status: 'canceled', finishedAt: new Date().toISOString() }
+            : j
+        )
+      );
+      showSyncNotice('success', '録画予約をキャンセルしました');
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        setRecordJobsError(
+          err instanceof Error ? err.message : '予約キャンセルに失敗しました。'
+        );
+      }
+    }
+  };
+
+  const handleDeleteRecordJob = async (jobId: string) => {
+    try {
+      await draftRepository.deleteRecordJob(jobId);
+      setRecordJobs((prev) => prev.filter((j) => j.id !== jobId));
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        setRecordJobsError(
+          err instanceof Error ? err.message : '履歴の削除に失敗しました。'
+        );
+      }
+    }
+  };
+
+  const handleRetryRecordJob = async (job: RecordJob) => {
+    await handleQueueRecording(job.documentId, job.format, {
+      recordMode: job.mode,
+      durationSec: job.duration,
+      resolution: job.resolution,
+      fps: job.fps,
+      tempo: job.tempo ?? undefined,
+      queryParams: job.params ?? undefined,
+    });
   };
 
   const handleUpdateActiveDraft = (
@@ -857,6 +1073,12 @@ export default function App() {
     setView('list');
   };
 
+  const handleSwitchToQueue = async () => {
+    await flushPendingSave();
+    setView('queue');
+    void loadRecordJobs();
+  };
+
   const handleOpenPreview = (
     override?: PreviewOverride,
     playbackMode: PlayerPlaybackMode = 'standard'
@@ -904,9 +1126,11 @@ export default function App() {
   const currentViewLabel =
     view === 'picker'
       ? 'アセット選択'
-      : view === 'editor' && activeDraft
-        ? 'エディター'
-        : 'シナリオ一覧';
+      : view === 'queue'
+        ? '録画キュー'
+        : view === 'editor' && activeDraft
+          ? 'エディター'
+          : 'シナリオ一覧';
 
   // Initial fullscreen Access Key entry when no key is stored in localStorage yet
   if (!hasAccessKey) {
@@ -1017,6 +1241,33 @@ export default function App() {
                     )}
                   </button>
 
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsNavMenuOpen(false);
+                      handleSwitchToQueue();
+                    }}
+                    className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                      view === 'queue'
+                        ? 'bg-teal-50 text-teal-900 font-semibold'
+                        : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <ListVideo className="w-4 h-4 shrink-0" />
+                      <span>録画キュー</span>
+                      {recordingCount + queuedCount > 0 && (
+                        <span className="px-1.5 py-0.5 text-[10px] font-bold bg-sky-600 text-white rounded-full tabular-nums">
+                          {recordingCount + queuedCount}
+                        </span>
+                      )}
+                    </span>
+                    {view === 'queue' && (
+                      <Check className="w-4 h-4 text-teal-700 shrink-0" />
+                    )}
+                  </button>
+
                   {activeDraft && (
                     <button
                       type="button"
@@ -1111,6 +1362,23 @@ export default function App() {
             アセット選択
           </button>
 
+          <button
+            type="button"
+            onClick={handleSwitchToQueue}
+            className={`inline-flex items-center gap-1.5 py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              view === 'queue'
+                ? 'text-slate-900 underline underline-offset-8 decoration-2 decoration-teal-700'
+                : 'hover:text-slate-900'
+            }`}
+          >
+            <span>録画キュー</span>
+            {recordingCount + queuedCount > 0 && (
+              <span className="px-1.5 py-0.5 text-[10px] font-bold leading-none bg-sky-600 text-white rounded-full tabular-nums">
+                {recordingCount + queuedCount}
+              </span>
+            )}
+          </button>
+
           {activeDraft && (
             <button
               type="button"
@@ -1200,13 +1468,17 @@ export default function App() {
       )}
 
       {/* Active Recording Auto-Monitor Bar (visible only while queued / recording) */}
-      {activeRecordingDrafts.length > 0 && (
+      {hasActiveRecordings && (
         <div
           role="status"
           aria-live="polite"
           className="bg-sky-50 border-b border-sky-200 px-3 sm:px-5 py-2 text-xs text-sky-950 flex flex-wrap items-center justify-between gap-2 shrink-0"
         >
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={handleSwitchToQueue}
+            className="flex flex-wrap items-center gap-2 min-w-0 text-left hover:underline cursor-pointer"
+          >
             <Loader2 className="w-3.5 h-3.5 text-sky-700 animate-spin shrink-0" />
             <span className="font-semibold whitespace-nowrap">
               {recordingCount > 0 ? `録画中 ${recordingCount}件` : ''}
@@ -1214,9 +1486,11 @@ export default function App() {
               {queuedCount > 0 ? `録画待ち ${queuedCount}件` : ''}
             </span>
             <span className="text-sky-800 truncate max-w-md">
-              （{activeRecordingDrafts.map((d) => `「${d.title}」`).join('、')} — 10秒ごとに自動更新中）
+              （{activeMonitorItems.slice(0, 3).map((d) => `「${d.title}」`).join('、')}
+              {activeMonitorItems.length > 3 ? ` ほか${activeMonitorItems.length - 3}件` : ''} —
+              クリックでキューを開く）
             </span>
-          </div>
+          </button>
           <div className="flex items-center gap-2 shrink-0">
             {notificationPermission === 'default' && (
               <button
@@ -1256,6 +1530,20 @@ export default function App() {
             onChangePlayerTarget={handleChangePlayerTarget}
             onSyncNow={() => handleSyncGitHub({ showFeedback: true, forceFresh: true })}
           />
+        ) : view === 'queue' ? (
+          <RecordQueueView
+            jobs={recordJobs}
+            isTableAvailable={recordJobsAvailable}
+            isLoading={isLoadingRecordJobs}
+            errorMessage={recordJobsError}
+            notificationPermission={notificationPermission}
+            onRequestNotification={handleRequestDesktopNotification}
+            onRefresh={() => void loadRecordJobs()}
+            onCancelJob={handleCancelRecordJob}
+            onDeleteJob={handleDeleteRecordJob}
+            onRetryJob={handleRetryRecordJob}
+            onOpenDocument={handleOpenDraft}
+          />
         ) : view === 'editor' && activeDraft ? (
           <ScriptEditorWorkspace
             draft={activeDraft}
@@ -1266,6 +1554,7 @@ export default function App() {
             saveError={saveError}
             queueingRecordFormat={queueingRecordFormats[activeDraft.id] ?? null}
             recordQueueError={recordQueueError}
+            allowMultipleRecordQueue={recordJobsAvailable}
             onUpdateDraft={handleUpdateActiveDraft}
             onManualSave={flushPendingSave}
             onOpenPreview={handleOpenPreview}
@@ -1280,6 +1569,7 @@ export default function App() {
             isLoadingDrafts={isLoadingDrafts}
             draftsError={draftsError}
             queueingRecordFormats={queueingRecordFormats}
+            allowMultipleRecordQueue={recordJobsAvailable}
             onPlayDraft={handlePlayDraft}
             onOpenDraft={handleOpenDraft}
             onQueueRecording={handleQueueRecording}
@@ -1358,6 +1648,11 @@ export default function App() {
                   {notice.status === 'done' ? '録画が完了しました' : '録画に失敗しました'}
                 </p>
                 <p className="text-xs font-medium truncate opacity-95">{notice.title}</p>
+                {notice.status === 'done' && notice.qualitySummary && (
+                  <p className="text-[11px] font-semibold text-emerald-300 truncate">
+                    {notice.qualitySummary}
+                  </p>
+                )}
                 {notice.status === 'done' && notice.recordFile && (
                   <p className="text-[11px] font-mono text-emerald-200 truncate">
                     {notice.recordFile}

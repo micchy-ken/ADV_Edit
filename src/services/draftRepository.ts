@@ -8,6 +8,9 @@ import {
   EditorDraft,
   RecordFormat,
   RecordFps,
+  RecordJob,
+  RecordJobRecord,
+  RecordJobStatus,
   RecordMode,
   RecordQueueOptions,
   RecordResolution,
@@ -219,6 +222,50 @@ function normalizeRecordResolution(value: unknown): RecordResolution {
 function normalizeRecordFps(value: unknown): RecordFps {
   const n = typeof value === 'number' ? value : Number(value);
   return n === 30 ? 30 : 60;
+}
+
+function normalizeRecordJobStatus(value: unknown): RecordJobStatus {
+  if (
+    value === 'queued' ||
+    value === 'recording' ||
+    value === 'done' ||
+    value === 'failed' ||
+    value === 'canceled'
+  ) {
+    return value;
+  }
+  return 'queued';
+}
+
+function normalizeNullableNumber(value: unknown): number | null {
+  if (value === null || value === undefined || String(value).trim() === '') return null;
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function mapRecordJobRow(row: RecordJobRecord): RecordJob {
+  return {
+    id: row.id,
+    documentId: row.document_id,
+    title: typeof row.title === 'string' && row.title.trim() ? row.title : '無題のドキュメント',
+    status: normalizeRecordJobStatus(row.status),
+    format: normalizeRecordFormat(row.record_format),
+    mode: normalizeRecordMode(row.record_mode),
+    duration: normalizeRecordDuration(row.record_duration),
+    resolution: normalizeRecordResolution(row.record_resolution),
+    fps: normalizeRecordFps(row.record_fps),
+    tempo: normalizeNullableNumber(row.record_tmp),
+    params: typeof row.record_params === 'string' && row.record_params.trim() ? row.record_params : null,
+    outputFile: typeof row.output_file === 'string' && row.output_file.trim() ? row.output_file : null,
+    videoDurationSec: normalizeNullableNumber(row.video_duration_sec),
+    elapsedSec: normalizeNullableNumber(row.elapsed_sec),
+    errorMessage:
+      typeof row.error_message === 'string' && row.error_message.trim() ? row.error_message : null,
+    createdAt: row.created_at,
+    startedAt: typeof row.started_at === 'string' && row.started_at.trim() ? row.started_at : null,
+    finishedAt:
+      typeof row.finished_at === 'string' && row.finished_at.trim() ? row.finished_at : null,
+  };
 }
 
 function mapDocumentToDraft(
@@ -626,6 +673,103 @@ class PostgrestDraftRepository {
   async remove(id: string): Promise<void> {
     const encodedId = assertValidDocumentId(id);
     await postgrestFetch(`/documents?id=eq.${encodedId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async listRecordJobs(
+    limit = 100,
+    accessKeyOverride?: string
+  ): Promise<{ available: boolean; jobs: RecordJob[] }> {
+    try {
+      const res = await postgrestFetch(
+        `/record_jobs?select=*&order=created_at.desc&limit=${Math.max(1, Math.min(300, limit))}`,
+        { method: 'GET', accessKeyOverride }
+      );
+      const rows = (await res.json()) as RecordJobRecord[];
+      if (!Array.isArray(rows)) return { available: true, jobs: [] };
+      return { available: true, jobs: rows.map(mapRecordJobRow) };
+    } catch (err: unknown) {
+      if (err instanceof ApiRequestError && err.status === 404) {
+        return { available: false, jobs: [] };
+      }
+      throw err;
+    }
+  }
+
+  async enqueueRecordJob(
+    documentId: string,
+    title: string,
+    format: RecordFormat,
+    options?: RecordQueueOptions
+  ): Promise<RecordJob> {
+    const cleanDocId = documentId.trim();
+    assertValidDocumentId(cleanDocId);
+
+    const recordMode: RecordMode = options?.recordMode
+      ? normalizeRecordMode(options.recordMode)
+      : options?.playbackScope === 'ending'
+        ? 'ending'
+        : options?.playbackScope === 'all'
+          ? 'all'
+          : 'cinema';
+    const recordDuration = normalizeRecordDuration(options?.durationSec);
+    const recordResolution = normalizeRecordResolution(options?.resolution);
+    const recordFps = normalizeRecordFps(options?.fps);
+    const tempo =
+      typeof options?.tempo === 'number' && Number.isFinite(options.tempo) && options.tempo > 0
+        ? Math.max(1, Math.min(999, Math.round(options.tempo)))
+        : null;
+    const tmpSuffix = tempo !== null ? `&tmp=${tempo}` : '';
+    const queryParams =
+      options?.queryParams ??
+      (recordMode === 'ending'
+        ? `mode=ending&duration=${recordDuration}${tmpSuffix}`
+        : recordMode === 'all'
+          ? `mode=all&duration=${recordDuration}${tmpSuffix}`
+          : 'mode=cinema');
+
+    const res = await postgrestFetch('/record_jobs', {
+      method: 'POST',
+      extraHeaders: {
+        Prefer: 'return=representation',
+      },
+      body: {
+        document_id: cleanDocId,
+        title: title.trim() || '無題のドキュメント',
+        status: 'queued',
+        record_format: format,
+        record_mode: recordMode,
+        record_duration: recordDuration,
+        record_resolution: recordResolution,
+        record_fps: recordFps,
+        record_tmp: recordMode === 'cinema' ? null : tempo,
+        record_params: queryParams,
+      },
+    });
+
+    const data = (await res.json()) as RecordJobRecord | RecordJobRecord[];
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || !row.id) {
+      throw new ApiRequestError(500, '録画ジョブの作成レスポンスが空でした。');
+    }
+    return mapRecordJobRow(row);
+  }
+
+  async cancelRecordJob(jobId: string): Promise<void> {
+    const encodedId = assertValidDocumentId(jobId);
+    await postgrestFetch(`/record_jobs?id=eq.${encodedId}&status=eq.queued`, {
+      method: 'PATCH',
+      body: {
+        status: 'canceled',
+        finished_at: new Date().toISOString(),
+      },
+    });
+  }
+
+  async deleteRecordJob(jobId: string): Promise<void> {
+    const encodedId = assertValidDocumentId(jobId);
+    await postgrestFetch(`/record_jobs?id=eq.${encodedId}`, {
       method: 'DELETE',
     });
   }

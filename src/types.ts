@@ -57,10 +57,59 @@ export interface ParsedScenario {
 }
 
 export type RecordStatus = 'none' | 'queued' | 'recording' | 'done' | 'failed';
+export type RecordJobStatus = 'queued' | 'recording' | 'done' | 'failed' | 'canceled';
 export type RecordFormat = 'vertical' | 'horizontal';
 export type RecordMode = 'cinema' | 'ending' | 'all';
 export type RecordResolution = '1080p' | '4k';
 export type RecordFps = 60 | 30;
+
+/**
+ * Raw row schema returned by PostgREST `record_jobs` table.
+ */
+export interface RecordJobRecord {
+  id: string;
+  document_id: string;
+  title?: string | null;
+  status?: RecordJobStatus | string | null;
+  record_format?: RecordFormat | string | null;
+  record_mode?: RecordMode | string | null;
+  record_duration?: number | null;
+  record_resolution?: RecordResolution | string | null;
+  record_fps?: number | null;
+  record_tmp?: number | null;
+  record_params?: string | null;
+  output_file?: string | null;
+  video_duration_sec?: number | string | null;
+  elapsed_sec?: number | string | null;
+  error_message?: string | null;
+  created_at: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+}
+
+/**
+ * Recording queue job view model backed by PostgREST `record_jobs`.
+ */
+export interface RecordJob {
+  id: string;
+  documentId: string;
+  title: string;
+  status: RecordJobStatus;
+  format: RecordFormat;
+  mode: RecordMode;
+  duration: number;
+  resolution: RecordResolution;
+  fps: RecordFps;
+  tempo: number | null;
+  params: string | null;
+  outputFile: string | null;
+  videoDurationSec: number | null;
+  elapsedSec: number | null;
+  errorMessage: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
 
 /**
  * Raw row schema returned by PostgREST `documents` table.
