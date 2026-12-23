@@ -20,6 +20,8 @@ import { parseBlogContent } from '../utils/parser';
 import { buildPlayFromHereScript } from '../utils/scriptLines';
 import InsertionPalette, { InsertMode } from './InsertionPalette';
 import ChatScriptComposer from './ChatScriptComposer';
+import AssetSwitchModal from './AssetSwitchModal';
+import AssignmentCheckModal from './AssignmentCheckModal';
 import {
   RecordQueueButtons,
   RecordStatusBadge,
@@ -31,6 +33,7 @@ import {
   Copy,
   FileText,
   Film,
+  ListChecks,
   MessageSquare,
   Play,
   Plus,
@@ -95,6 +98,8 @@ export default function ScriptEditorWorkspace({
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [copied, setCopied] = useState(false);
+  const [pendingSwitchAssetId, setPendingSwitchAssetId] = useState<string | null>(null);
+  const [isAssignmentCheckOpen, setIsAssignmentCheckOpen] = useState(false);
   const [selectedRecordMode, setSelectedRecordMode] = useState<RecordMode>(draft.recordMode);
   const [selectedRecordDurationInput, setSelectedRecordDurationInput] = useState<string>(
     String(draft.recordDuration)
@@ -351,6 +356,42 @@ export default function ScriptEditorWorkspace({
     </div>
   );
 
+  const assetIds = useMemo(() => Object.keys(scenarios), [scenarios]);
+
+  const handleRequestChangeAsset = (nextAssetId: string) => {
+    if (!nextAssetId || nextAssetId === draft.assetId || !scenarios[nextAssetId]) return;
+    setPendingSwitchAssetId(nextAssetId);
+  };
+
+  const modals = (
+    <>
+      <AssetSwitchModal
+        isOpen={Boolean(pendingSwitchAssetId)}
+        content={draft.content}
+        fromAssetId={draft.assetId}
+        toAssetId={pendingSwitchAssetId || draft.assetId}
+        scenarios={scenarios}
+        onApply={({ nextAssetId, nextContent }) => {
+          onUpdateDraft({ assetId: nextAssetId, content: nextContent });
+          setPendingSwitchAssetId(null);
+        }}
+        onSwitchDisplayOnly={(nextAssetId) => {
+          onUpdateDraft({ assetId: nextAssetId });
+          setPendingSwitchAssetId(null);
+        }}
+        onCancel={() => setPendingSwitchAssetId(null)}
+      />
+      <AssignmentCheckModal
+        isOpen={isAssignmentCheckOpen}
+        content={draft.content}
+        defaultAssetId={draft.assetId}
+        scenarios={scenarios}
+        onUpdateContent={(nextContent) => onUpdateDraft({ content: nextContent })}
+        onClose={() => setIsAssignmentCheckOpen(false)}
+      />
+    </>
+  );
+
   // --- MODE 1: CHAT COMPOSER (LINE-Style, Thumb-Friendly) ---
   if (editorMode === 'chat') {
     return (
@@ -366,8 +407,24 @@ export default function ScriptEditorWorkspace({
               placeholder="タイトルを入力..."
               className="w-full text-sm sm:text-base font-bold text-slate-900 bg-transparent border-none p-0 focus:outline-none focus:ring-0 truncate placeholder:text-slate-400"
             />
-            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 tabular-nums truncate">
-              <span className="truncate">{draft.assetId}</span>
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 tabular-nums mt-0.5">
+              {assetIds.length > 0 ? (
+                <select
+                  value={scenarios[draft.assetId] ? draft.assetId : assetIds[0]}
+                  onChange={(e) => handleRequestChangeAsset(e.target.value)}
+                  aria-label="表示するアセット"
+                  title="表示するアセットを切り替え（キャラの割り付け変更ポップアップ）"
+                  className="max-w-[160px] px-1.5 py-0.5 text-[11px] font-semibold text-teal-900 bg-teal-50 border border-teal-200 rounded cursor-pointer focus:border-teal-700"
+                >
+                  {assetIds.map((id) => (
+                    <option key={id} value={id}>
+                      {id}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span className="truncate">{draft.assetId}</span>
+              )}
               <span aria-hidden="true">·</span>
               <span>セリフ {stats.dialogueCount}</span>
               <span aria-hidden="true">·</span>
@@ -377,6 +434,16 @@ export default function ScriptEditorWorkspace({
 
           <div className="flex items-center gap-1.5 shrink-0">
             {modeSwitcher}
+            <button
+              type="button"
+              onClick={() => setIsAssignmentCheckOpen(true)}
+              aria-label="割り当てチェック"
+              title="1行目から未割り当てのキャラ・シーンをチェック"
+              className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <ListChecks className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">割り当てチェック</span>
+            </button>
             <button
               type="button"
               onClick={handleCopyAll}
@@ -436,6 +503,8 @@ export default function ScriptEditorWorkspace({
           onManualSave={onManualSave}
           onPlayFromHere={handlePlayFromBlock}
         />
+
+        {modals}
       </div>
     );
   }
@@ -450,7 +519,7 @@ export default function ScriptEditorWorkspace({
           activeAssetId={draft.assetId}
           playerTarget={playerTarget}
           defaultTitle={draft.title}
-          onChangeActiveAsset={(nextAssetId) => onUpdateDraft({ assetId: nextAssetId })}
+          onChangeActiveAsset={handleRequestChangeAsset}
           onInsert={handleInsert}
         />
       </div>
@@ -481,6 +550,16 @@ export default function ScriptEditorWorkspace({
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             {modeSwitcher}
+
+            <button
+              type="button"
+              onClick={() => setIsAssignmentCheckOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              title="1行目から走査して未割り当てのキャラ・シーンを置換する"
+            >
+              <ListChecks className="w-3.5 h-3.5" />
+              <span>割り当てチェック</span>
+            </button>
 
             <button
               type="button"
@@ -624,6 +703,8 @@ export default function ScriptEditorWorkspace({
           </div>
         </div>
       </section>
+
+      {modals}
     </div>
   );
 }

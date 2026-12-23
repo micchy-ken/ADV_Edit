@@ -100,7 +100,7 @@ export default function InsertionPalette({
       <div className="px-4 py-3.5 border-b border-slate-200 space-y-2.5 shrink-0">
         <div className="flex items-center justify-between gap-2">
           <label htmlFor="palette-asset-select" className="text-xs font-semibold text-slate-600">
-            現在のアセット
+            表示するアセット
           </label>
           <button
             type="button"
