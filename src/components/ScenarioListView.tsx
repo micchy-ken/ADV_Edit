@@ -9,7 +9,9 @@ import {
   PlaybackScope,
   PlayerPlaybackMode,
   RecordFormat,
+  RecordFps,
   RecordQueueOptions,
+  RecordResolution,
 } from '../types';
 import {
   RecordQueueButtons,
@@ -101,6 +103,8 @@ export default function ScenarioListView({
   const [popupPlaybackScope, setPopupPlaybackScope] = useState<PlaybackScope>('scenario');
   const [popupDurationInput, setPopupDurationInput] = useState<string>('30');
   const [popupTempoInput, setPopupTempoInput] = useState<string>('');
+  const [popupResolution, setPopupResolution] = useState<RecordResolution>('1080p');
+  const [popupFps, setPopupFps] = useState<RecordFps>(60);
   const [lastArchivedInfo, setLastArchivedInfo] = useState<{
     id: string;
     title: string;
@@ -149,6 +153,8 @@ export default function ScenarioListView({
     setPopupPlaybackScope(initialScope);
     setPopupDurationInput(String(initialDuration));
     setPopupTempoInput('');
+    setPopupResolution(target?.recordResolution === '4k' ? '4k' : '1080p');
+    setPopupFps(target?.recordFps === 30 ? 30 : 60);
   };
 
   useEffect(() => {
@@ -597,6 +603,8 @@ export default function ScenarioListView({
                               onQueueRecording(draft.id, format, {
                                 recordMode: 'cinema',
                                 durationSec: draft.recordDuration,
+                                resolution: draft.recordResolution,
+                                fps: draft.recordFps,
                               })
                             }
                             size="sm"
@@ -726,6 +734,8 @@ export default function ScenarioListView({
                         onQueueRecording(draft.id, format, {
                           recordMode: 'cinema',
                           durationSec: draft.recordDuration,
+                          resolution: draft.recordResolution,
+                          fps: draft.recordFps,
                         })
                       }
                       size="md"
@@ -906,6 +916,44 @@ export default function ScenarioListView({
                       />
                     </div>
                   </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="info-popup-resolution"
+                        className="block text-xs font-semibold text-slate-700"
+                      >
+                        録画解像度
+                      </label>
+                      <select
+                        id="info-popup-resolution"
+                        value={popupResolution}
+                        onChange={(e) => setPopupResolution(e.target.value as RecordResolution)}
+                        className="w-full px-3 py-2 text-sm font-semibold bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
+                      >
+                        <option value="1080p">1080p（フルHD）</option>
+                        <option value="4k">4K（高精細）</option>
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="info-popup-fps"
+                        className="block text-xs font-semibold text-slate-700"
+                      >
+                        フレームレート
+                      </label>
+                      <select
+                        id="info-popup-fps"
+                        value={String(popupFps)}
+                        onChange={(e) => setPopupFps(Number(e.target.value) === 30 ? 30 : 60)}
+                        className="w-full px-3 py-2 text-sm font-semibold bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
+                      >
+                        <option value="60">60fps（滑らか）</option>
+                        <option value="30">30fps（軽量・高速）</option>
+                      </select>
+                    </div>
+                  </div>
                 </div>
 
                 {/* Parameter Preview */}
@@ -925,6 +973,8 @@ export default function ScenarioListView({
                       : popupPlaybackScope === 'ending'
                         ? `?mode=ending&duration=${parsedPopupDuration}${tmpQuerySuffix}`
                         : `?mode=all&duration=${parsedPopupDuration}${tmpQuerySuffix}`}
+                    {' · '}
+                    {popupResolution === '4k' ? '4K' : '1080p'} / {popupFps}fps
                   </div>
                 </div>
 
@@ -973,6 +1023,8 @@ export default function ScenarioListView({
                         recordMode,
                         playbackScope: popupPlaybackScope,
                         durationSec: parsedPopupDuration,
+                        resolution: popupResolution,
+                        fps: popupFps,
                         tempo: parsedPopupTempo,
                         cinemaMode: recordMode === 'cinema',
                         queryParams,

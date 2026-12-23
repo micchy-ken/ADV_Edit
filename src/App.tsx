@@ -580,6 +580,8 @@ export default function App() {
                   recordFormat: result.recordFormat,
                   recordMode: result.recordMode,
                   recordDuration: result.recordDuration,
+                  recordResolution: result.recordResolution,
+                  recordFps: result.recordFps,
                   recordError: result.recordError,
                   updatedAt: result.updatedAt,
                 }

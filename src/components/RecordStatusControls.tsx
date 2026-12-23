@@ -230,13 +230,13 @@ const FORMAT_OPTIONS: {
     format: 'vertical',
     actionLabel: 'スマホ用で録画',
     shortName: 'スマホ用',
-    resolutionHint: '1080×1920 縦動画',
+    resolutionHint: '縦動画 9:16',
   },
   {
     format: 'horizontal',
     actionLabel: 'PC用で録画',
     shortName: 'PC用',
-    resolutionHint: '1920×1080 横動画',
+    resolutionHint: '横動画 16:9',
   },
 ];
 

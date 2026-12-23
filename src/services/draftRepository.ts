@@ -7,8 +7,10 @@ import {
   DocumentRecord,
   EditorDraft,
   RecordFormat,
+  RecordFps,
   RecordMode,
   RecordQueueOptions,
+  RecordResolution,
   RecordStatus,
   ScenarioConfig,
 } from '../types';
@@ -207,6 +209,18 @@ function normalizeRecordDuration(value: unknown): number {
   return Math.max(5, Math.min(600, Math.round(n)));
 }
 
+function normalizeRecordResolution(value: unknown): RecordResolution {
+  if (typeof value === 'string' && value.trim().toLowerCase() === '4k') {
+    return '4k';
+  }
+  return '1080p';
+}
+
+function normalizeRecordFps(value: unknown): RecordFps {
+  const n = typeof value === 'number' ? value : Number(value);
+  return n === 30 ? 30 : 60;
+}
+
 function mapDocumentToDraft(
   doc: DocumentRecord,
   scenarios: Record<string, ScenarioConfig>,
@@ -225,6 +239,8 @@ function mapDocumentToDraft(
     recordFormat: normalizeRecordFormat(doc.record_format),
     recordMode: normalizeRecordMode(doc.record_mode),
     recordDuration: normalizeRecordDuration(doc.record_duration),
+    recordResolution: normalizeRecordResolution(doc.record_resolution),
+    recordFps: normalizeRecordFps(doc.record_fps),
     recordFile: typeof doc.record_file === 'string' && doc.record_file.trim() ? doc.record_file : null,
     recordError:
       typeof doc.record_error === 'string' && doc.record_error.trim() ? doc.record_error : null,
@@ -424,6 +440,8 @@ class PostgrestDraftRepository {
     recordFormat: RecordFormat;
     recordMode: RecordMode;
     recordDuration: number;
+    recordResolution: RecordResolution;
+    recordFps: RecordFps;
     recordError: string | null;
     updatedAt: string;
   }> {
@@ -438,6 +456,8 @@ class PostgrestDraftRepository {
           ? 'all'
           : 'cinema';
     const recordDuration = normalizeRecordDuration(options?.durationSec);
+    const recordResolution = normalizeRecordResolution(options?.resolution);
+    const recordFps = normalizeRecordFps(options?.fps);
 
     const body: Record<string, unknown> = {
       record_status: 'queued',
@@ -447,6 +467,13 @@ class PostgrestDraftRepository {
       record_error: null,
       updated_at: updatedAt,
     };
+
+    if (this.discoveredDocumentColumns.has('record_resolution')) {
+      body.record_resolution = recordResolution;
+    }
+    if (this.discoveredDocumentColumns.has('record_fps')) {
+      body.record_fps = recordFps;
+    }
 
     if (options) {
       const tempo =
@@ -487,6 +514,8 @@ class PostgrestDraftRepository {
         recordFormat: format,
         recordMode,
         recordDuration,
+        recordResolution,
+        recordFps,
         recordError: null,
         updatedAt,
       };
@@ -501,6 +530,8 @@ class PostgrestDraftRepository {
           recordFormat: normalizeRecordFormat(row.record_format ?? format),
           recordMode: normalizeRecordMode(row.record_mode ?? recordMode),
           recordDuration: normalizeRecordDuration(row.record_duration ?? recordDuration),
+          recordResolution: normalizeRecordResolution(row.record_resolution ?? recordResolution),
+          recordFps: normalizeRecordFps(row.record_fps ?? recordFps),
           recordError:
             typeof row.record_error === 'string' && row.record_error.trim()
               ? row.record_error
@@ -517,6 +548,8 @@ class PostgrestDraftRepository {
       recordFormat: format,
       recordMode,
       recordDuration,
+      recordResolution,
+      recordFps,
       recordError: null,
       updatedAt,
     };

@@ -59,6 +59,8 @@ export interface ParsedScenario {
 export type RecordStatus = 'none' | 'queued' | 'recording' | 'done' | 'failed';
 export type RecordFormat = 'vertical' | 'horizontal';
 export type RecordMode = 'cinema' | 'ending' | 'all';
+export type RecordResolution = '1080p' | '4k';
+export type RecordFps = 60 | 30;
 
 /**
  * Raw row schema returned by PostgREST `documents` table.
@@ -74,6 +76,8 @@ export interface DocumentRecord {
   record_format?: RecordFormat | string | null;
   record_mode?: RecordMode | string | null;
   record_duration?: number | null;
+  record_resolution?: RecordResolution | string | null;
+  record_fps?: number | null;
   record_file?: string | null;
   record_error?: string | null;
   recorded_at?: string | null;
@@ -94,6 +98,8 @@ export interface EditorDraft {
   recordFormat: RecordFormat;
   recordMode: RecordMode;
   recordDuration: number;
+  recordResolution: RecordResolution;
+  recordFps: RecordFps;
   recordFile: string | null;
   recordError: string | null;
   recordedAt: string | null;
@@ -111,6 +117,8 @@ export interface RecordQueueOptions {
   recordMode?: RecordMode;
   playbackScope?: PlaybackScope;
   durationSec?: number;
+  resolution?: RecordResolution;
+  fps?: RecordFps;
   tempo?: number;
   cinemaMode?: boolean;
   queryParams?: string;

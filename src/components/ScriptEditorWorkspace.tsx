@@ -8,8 +8,10 @@ import {
   EditorDraft,
   PlayerPlaybackMode,
   RecordFormat,
+  RecordFps,
   RecordMode,
   RecordQueueOptions,
+  RecordResolution,
   SaveStatus,
   ScenarioConfig,
 } from '../types';
@@ -95,11 +97,17 @@ export default function ScriptEditorWorkspace({
   const [selectedRecordDurationInput, setSelectedRecordDurationInput] = useState<string>(
     String(draft.recordDuration)
   );
+  const [selectedRecordResolution, setSelectedRecordResolution] = useState<RecordResolution>(
+    draft.recordResolution
+  );
+  const [selectedRecordFps, setSelectedRecordFps] = useState<RecordFps>(draft.recordFps);
 
   useEffect(() => {
     setSelectedRecordMode(draft.recordMode);
     setSelectedRecordDurationInput(String(draft.recordDuration));
-  }, [draft.id, draft.recordMode, draft.recordDuration]);
+    setSelectedRecordResolution(draft.recordResolution);
+    setSelectedRecordFps(draft.recordFps);
+  }, [draft.id, draft.recordMode, draft.recordDuration, draft.recordResolution, draft.recordFps]);
 
   const parsedRecordDuration = useMemo(() => {
     const n = Number(selectedRecordDurationInput);
@@ -111,6 +119,8 @@ export default function ScriptEditorWorkspace({
     onQueueRecording(format, {
       recordMode: selectedRecordMode,
       durationSec: parsedRecordDuration,
+      resolution: selectedRecordResolution,
+      fps: selectedRecordFps,
     });
   };
 
@@ -149,6 +159,28 @@ export default function ScriptEditorWorkspace({
           <span>秒</span>
         </label>
       )}
+      <select
+        value={selectedRecordResolution}
+        onChange={(e) => setSelectedRecordResolution(e.target.value as RecordResolution)}
+        disabled={recordOptionsDisabled}
+        aria-label="録画解像度"
+        title="録画解像度（1080p / 4K）"
+        className="px-2 py-1 text-xs font-semibold bg-white border border-slate-300 rounded-md text-slate-800 disabled:opacity-60 cursor-pointer"
+      >
+        <option value="1080p">1080p</option>
+        <option value="4k">4K</option>
+      </select>
+      <select
+        value={String(selectedRecordFps)}
+        onChange={(e) => setSelectedRecordFps(Number(e.target.value) === 30 ? 30 : 60)}
+        disabled={recordOptionsDisabled}
+        aria-label="録画フレームレート"
+        title="フレームレート（60fps / 30fps）"
+        className="px-2 py-1 text-xs font-semibold bg-white border border-slate-300 rounded-md text-slate-800 disabled:opacity-60 cursor-pointer"
+      >
+        <option value="60">60fps</option>
+        <option value="30">30fps</option>
+      </select>
     </div>
   );
 
