@@ -4,7 +4,6 @@
  */
 
 import { CharacterConfig, ItemConfig, ScenarioConfig } from '../types';
-import { DEFAULT_SCENARIOS } from '../data/scenarios';
 
 export type PlayerTargetId = 'towaz-pfs' | 'micchy-ken' | 'towaz-pfs-visunov';
 
@@ -107,7 +106,7 @@ interface CachedScenariosPayload {
 
 export interface SyncScenariosResult {
   scenarios: Record<string, ScenarioConfig>;
-  source: 'github' | 'cache' | 'bundled';
+  source: 'github' | 'none';
   branch?: string;
   commitSha?: string;
   syncedAt: string | null;
@@ -589,7 +588,8 @@ const COMMIT_SHA_REGEX = /^[0-9a-f]{7,40}$/i;
 
 /**
  * Fetch and parse the latest scenarios.ts pinned to the repository's latest commit SHA
- * (with ETag conditional validation, server proxy fallback, direct raw fallback, and local cache/bundled fallback).
+ * from GitHub (using ETag/SHA cache validation only when GitHub confirms no changes;
+ * no stale-cache or bundled fallback on failure so sync/parse issues surface immediately).
  */
 export async function syncScenariosFromGitHub(
   targetId: PlayerTargetId = getStoredPlayerTargetId(),
@@ -601,6 +601,23 @@ export async function syncScenariosFromGitHub(
   const forceFresh = Boolean(options?.forceFresh);
   const cached = loadCachedScenarios(target.id);
   let lastError = '';
+
+  const parseOrFail = (
+    sourceCode: string,
+    branch: string,
+    commitSha?: string
+  ): { ok: true; scenarios: Record<string, ScenarioConfig> } | { ok: false; error: string } => {
+    try {
+      const scenarios = parseScenariosTypeScript(sourceCode, branch, target, commitSha);
+      return { ok: true, scenarios };
+    } catch (err: unknown) {
+      const detail = err instanceof Error ? err.message : String(err);
+      return {
+        ok: false,
+        error: `${target.githubOwner}/${target.githubRepo} (${branch}) の scenarios.ts 解析エラー: ${detail}`,
+      };
+    }
+  };
 
   const fetchScenariosSourceAtRef = async (ref: string): Promise<string | null> => {
     // 1. Prefer raw.githubusercontent.com at immutable commit SHA (zero 5-min CDN lag, zero API quota cost)
@@ -615,7 +632,7 @@ export async function syncScenariosFromGitHub(
       lastError = err instanceof Error ? err.message : String(err);
     }
 
-    // 2. Fallback to GitHub Contents API at that exact ref
+    // 2. Retry via GitHub Contents API at that exact ref
     const apiUrl = `https://api.github.com/repos/${target.githubOwner}/${target.githubRepo}/contents/src/data/scenarios.ts?ref=${encodeURIComponent(ref)}`;
     try {
       const apiRes = await fetchWithTimeout(apiUrl, {
@@ -715,16 +732,30 @@ export async function syncScenariosFromGitHub(
       const sourceCode = await fetchScenariosSourceAtRef(commitSha);
       if (!sourceCode) continue;
 
-      const scenarios = parseScenariosTypeScript(sourceCode, branch, target, commitSha);
+      const parsed = parseOrFail(sourceCode, branch, commitSha);
+      if ('error' in parsed) {
+        return {
+          scenarios: {},
+          source: 'none',
+          branch,
+          commitSha,
+          syncedAt: null,
+          error: parsed.error,
+        };
+      }
+
       const syncedAt = new Date().toISOString();
-      saveCachedScenarios({ scenarios, branch, commitSha, etag, syncedAt }, target.id);
-      return { scenarios, source: 'github', branch, commitSha, syncedAt };
+      saveCachedScenarios(
+        { scenarios: parsed.scenarios, branch, commitSha, etag, syncedAt },
+        target.id
+      );
+      return { scenarios: parsed.scenarios, source: 'github', branch, commitSha, syncedAt };
     } catch (err: unknown) {
       lastError = err instanceof Error ? err.message : String(err);
     }
   }
 
-  // 2. Fallback via local Express server endpoint (resolves commit SHA server-side)
+  // 2. Local Express server endpoint (resolves commit SHA server-side when running dev/node server)
   try {
     const res = await fetchWithTimeout(
       `/api/github-scenarios?owner=${encodeURIComponent(target.githubOwner)}&repo=${encodeURIComponent(target.githubRepo)}&t=${cacheBuster}`,
@@ -743,16 +774,21 @@ export async function syncScenariosFromGitHub(
           typeof data.commitSha === 'string' && COMMIT_SHA_REGEX.test(data.commitSha)
             ? data.commitSha
             : undefined;
-        const scenarios = parseScenariosTypeScript(
-          data.sourceCode,
-          data.branch,
-          target,
-          commitSha
-        );
+        const parsed = parseOrFail(data.sourceCode, data.branch, commitSha);
+        if ('error' in parsed) {
+          return {
+            scenarios: {},
+            source: 'none',
+            branch: data.branch,
+            commitSha,
+            syncedAt: null,
+            error: parsed.error,
+          };
+        }
         const syncedAt = new Date().toISOString();
         saveCachedScenarios(
           {
-            scenarios,
+            scenarios: parsed.scenarios,
             branch: data.branch,
             commitSha,
             etag: data.etag,
@@ -760,14 +796,20 @@ export async function syncScenariosFromGitHub(
           },
           target.id
         );
-        return { scenarios, source: 'github', branch: data.branch, commitSha, syncedAt };
+        return {
+          scenarios: parsed.scenarios,
+          source: 'github',
+          branch: data.branch,
+          commitSha,
+          syncedAt,
+        };
       }
     }
   } catch {
-    // Server endpoint unavailable in static preview mode
+    // Server endpoint unavailable in static hosting (e.g. GitHub Pages)
   }
 
-  // 3. Fallback via direct raw.githubusercontent.com branch URL (in case GitHub API is rate-limited)
+  // 3. Direct raw.githubusercontent.com branch URL (works without GitHub API rate limit)
   for (const branch of branches) {
     const url = `https://raw.githubusercontent.com/${target.githubOwner}/${target.githubRepo}/${branch}/src/data/scenarios.ts?t=${cacheBuster}`;
     try {
@@ -777,32 +819,31 @@ export async function syncScenariosFromGitHub(
         continue;
       }
       const sourceCode = await res.text();
-      const scenarios = parseScenariosTypeScript(sourceCode, branch, target);
+      const parsed = parseOrFail(sourceCode, branch);
+      if ('error' in parsed) {
+        return {
+          scenarios: {},
+          source: 'none',
+          branch,
+          syncedAt: null,
+          error: parsed.error,
+        };
+      }
       const syncedAt = new Date().toISOString();
-      saveCachedScenarios({ scenarios, branch, syncedAt }, target.id);
-      return { scenarios, source: 'github', branch, syncedAt };
+      saveCachedScenarios({ scenarios: parsed.scenarios, branch, syncedAt }, target.id);
+      return { scenarios: parsed.scenarios, source: 'github', branch, syncedAt };
     } catch (err: unknown) {
       lastError = err instanceof Error ? err.message : String(err);
     }
   }
 
-  // 4. Fallback to cached GitHub data
-  if (cached) {
-    return {
-      scenarios: cached.scenarios,
-      source: 'cache',
-      branch: cached.branch,
-      commitSha: cached.commitSha,
-      syncedAt: cached.syncedAt,
-      error: lastError || 'GitHubから最新データを取得できませんでした（キャッシュを使用中）',
-    };
-  }
-
-  // 5. Final fallback to bundled DEFAULT_SCENARIOS
+  // No fallback to stale cache or bundled assets: surface failure directly
   return {
-    scenarios: DEFAULT_SCENARIOS,
-    source: 'bundled',
+    scenarios: {},
+    source: 'none',
     syncedAt: null,
-    error: lastError || 'GitHubに接続できないため内蔵アセットを使用しています',
+    error:
+      lastError ||
+      `GitHub (${target.githubOwner}/${target.githubRepo}) からアセットを取得できませんでした。`,
   };
 }

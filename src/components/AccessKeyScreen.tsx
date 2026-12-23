@@ -85,8 +85,11 @@ export default function AccessKeyScreen({
         )}
       </div>
 
-      <div className="text-xs text-slate-500 font-mono truncate border-t border-b border-slate-100 py-2.5">
-        保存先サーバー: {POSTGREST_BASE_URL}
+      <div className="text-xs text-slate-500 font-mono border-t border-b border-slate-100 py-2.5 space-y-1">
+        <div className="truncate">保存先サーバー: {POSTGREST_BASE_URL}</div>
+        <div className="truncate">
+          バージョン: v{__APP_VERSION__} ({__APP_COMMIT__}) · {__APP_BUILD_TIME__}
+        </div>
       </div>
 
       {(reasonMessage || errorMessage) && (

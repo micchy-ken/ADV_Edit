@@ -68,11 +68,18 @@ export function detectAssetIdFromContent(
   fallbackAssetId?: string
 ): string {
   const scenarioKeys = Object.keys(scenarios);
+  const parsed = content ? parseBlogContent(content) : [];
+  const parsedId = parsed[0]?.id?.trim();
+
+  if (scenarioKeys.length === 0) {
+    return parsedId || fallbackAssetId || '未取得';
+  }
+
   const defaultKey = fallbackAssetId && scenarios[fallbackAssetId]
     ? fallbackAssetId
-    : scenarioKeys[0] || '汎用';
+    : scenarioKeys[0];
 
-  if (!content || scenarioKeys.length === 0) return defaultKey;
+  if (!content) return defaultKey;
 
   const sortedKeysByLength = [...scenarioKeys].sort((a, b) => b.length - a.length);
 
@@ -89,8 +96,6 @@ export function detectAssetIdFromContent(
   };
 
   // 1. Try parsed scenario header ID first
-  const parsed = parseBlogContent(content);
-  const parsedId = parsed[0]?.id?.trim();
   if (parsedId) {
     const matched = matchKey(parsedId);
     if (matched) return matched;

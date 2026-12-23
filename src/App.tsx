@@ -13,11 +13,9 @@ import {
   SaveStatus,
   ScenarioConfig,
 } from './types';
-import { DEFAULT_SCENARIOS } from './data/scenarios';
 import {
   getPlayerTargetConfig,
   getStoredPlayerTargetId,
-  loadCachedScenarios,
   PlayerTargetId,
   setStoredPlayerTargetId,
   syncScenariosFromGitHub,
@@ -37,6 +35,7 @@ import ScenarioListView from './components/ScenarioListView';
 import ScriptEditorWorkspace, { PreviewOverride } from './components/ScriptEditorWorkspace';
 import ProductionPreviewModal from './components/ProductionPreviewModal';
 import {
+  AlertCircle,
   Check,
   ChevronDown,
   FileText,
@@ -80,25 +79,16 @@ export default function App() {
     [playerTargetId]
   );
 
-  const initialCached = useMemo(
-    () => loadCachedScenarios(getStoredPlayerTargetId()),
-    []
-  );
-
-  const [scenarios, setScenarios] = useState<Record<string, ScenarioConfig>>(
-    () => initialCached?.scenarios || DEFAULT_SCENARIOS
-  );
+  const [scenarios, setScenarios] = useState<Record<string, ScenarioConfig>>({});
   const scenariosRef = useRef(scenarios);
   scenariosRef.current = scenarios;
 
   const [syncState, setSyncState] = useState<AssetSyncState>(() => ({
-    status: 'idle',
-    source: initialCached ? 'cache' : 'bundled',
-    branch: initialCached?.branch,
-    commitSha: initialCached?.commitSha,
-    syncedAt: initialCached?.syncedAt ?? null,
+    status: 'syncing',
+    source: 'none',
+    syncedAt: null,
     errorMessage: null,
-    scenarioCount: Object.keys(initialCached?.scenarios || DEFAULT_SCENARIOS).length,
+    scenarioCount: 0,
   }));
 
   // Authentication state (never hardcoded; stored in localStorage under `editor_access_key`)
@@ -221,11 +211,14 @@ export default function App() {
         }
         const message =
           err instanceof Error ? err.message : 'アセットの同期中にエラーが発生しました。';
-        setSyncState((prev) => ({
-          ...prev,
+        setScenarios({});
+        setSyncState({
           status: 'error',
+          source: 'none',
+          syncedAt: null,
           errorMessage: message,
-        }));
+          scenarioCount: 0,
+        });
         if (showFeedback) {
           showSyncNotice('error', message);
         }
@@ -374,19 +367,14 @@ export default function App() {
       setPlayerTargetId(selectedTargetId);
       playerTargetIdRef.current = selectedTargetId;
       if (targetChanged) {
-        const cached = loadCachedScenarios(selectedTargetId);
-        if (cached) {
-          setScenarios(cached.scenarios);
-          setSyncState({
-            status: 'idle',
-            source: 'cache',
-            branch: cached.branch,
-            commitSha: cached.commitSha,
-            syncedAt: cached.syncedAt,
-            errorMessage: null,
-            scenarioCount: Object.keys(cached.scenarios).length,
-          });
-        }
+        setScenarios({});
+        setSyncState({
+          status: 'syncing',
+          source: 'none',
+          syncedAt: null,
+          errorMessage: null,
+          scenarioCount: 0,
+        });
         void handleSyncGitHub({
           targetId: selectedTargetId,
           showFeedback: true,
@@ -745,14 +733,22 @@ export default function App() {
       {/* Top Bar: Single row, dropdown menu on mobile/tablet (< lg), 3-zone bar on desktop (lg+) */}
       <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-3 sm:px-5 h-14 flex items-center justify-between gap-2 lg:gap-4 shrink-0">
         {/* Zone 1: Brand wordmark (sm+) & Mobile/Tablet Dropdown Trigger (< lg) */}
-        <div className="flex items-center gap-3 min-w-0">
-          <button
-            type="button"
-            onClick={handleSwitchToList}
-            className="hidden sm:inline-block text-sm xl:text-base font-bold tracking-tight text-slate-900 hover:text-teal-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            ADV シナリオエディター
-          </button>
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="hidden sm:inline-flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleSwitchToList}
+              className="text-sm xl:text-base font-bold tracking-tight text-slate-900 hover:text-teal-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              ADV シナリオエディター
+            </button>
+            <span
+              title={`v${__APP_VERSION__} (${__APP_COMMIT__}) / ビルド: ${__APP_BUILD_TIME__}`}
+              className="px-1.5 py-0.5 text-[10px] font-mono font-semibold text-slate-500 bg-slate-100 border border-slate-200 rounded whitespace-nowrap select-all"
+            >
+              v{__APP_VERSION__}
+            </span>
+          </div>
 
           {/* Mobile & Tablet Navigation Dropdown (< lg) */}
           <div className="relative lg:hidden">
@@ -885,6 +881,10 @@ export default function App() {
                     <KeyRound className="w-4 h-4 shrink-0" />
                     <span>接続・キー設定</span>
                   </button>
+
+                  <div className="mt-1.5 pt-1.5 border-t border-slate-100 px-3.5 py-1 text-[11px] font-mono text-slate-400">
+                    v{__APP_VERSION__} ({__APP_COMMIT__}) · {__APP_BUILD_TIME__}
+                  </div>
                 </div>
               </>
             )}
@@ -980,6 +980,30 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {/* Global Asset Sync Error Banner (no silent fallback) */}
+      {syncState.status === 'error' && (
+        <div
+          role="alert"
+          className="bg-red-50 border-b border-red-200 px-3 sm:px-5 py-2.5 text-xs text-red-900 flex flex-wrap items-center justify-between gap-2 shrink-0"
+        >
+          <div className="flex items-start sm:items-center gap-2 min-w-0">
+            <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5 sm:mt-0" />
+            <span className="break-words">
+              <strong>アセット同期失敗（{playerTarget.label}）:</strong>{' '}
+              {syncState.errorMessage || 'GitHubからアセットを取得できませんでした。'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleSyncGitHub({ showFeedback: true, forceFresh: true })}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-900 bg-white border border-red-300 rounded-lg hover:bg-red-100 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>再同期</span>
+          </button>
+        </div>
+      )}
 
       {/* Main Content */}
       <div className="flex-1 min-h-0">

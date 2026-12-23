@@ -11,7 +11,7 @@ import {
   PlayerTargetId,
 } from '../services/githubScenarioSync';
 import SafeImage from './SafeImage';
-import { ArrowRight, Globe, RefreshCw, Search } from 'lucide-react';
+import { AlertCircle, ArrowRight, Globe, RefreshCw, Search } from 'lucide-react';
 
 interface AssetPickerProps {
   scenarios: Record<string, ScenarioConfig>;
@@ -71,11 +71,13 @@ export default function AssetPicker({
   }, [scenarios, query]);
 
   const sourceLabel =
-    syncState.source === 'github'
-      ? `GitHub 最新同期 (${syncState.branch || 'main'})`
-      : syncState.source === 'cache'
-        ? 'キャッシュ済みデータ'
-        : '内蔵アセット';
+    syncState.status === 'syncing'
+      ? 'GitHubから読み込み中...'
+      : syncState.status === 'error'
+        ? '同期エラー'
+        : syncState.source === 'github'
+          ? `GitHub 最新同期 (${syncState.branch || 'main'})`
+          : '未同期';
 
   return (
     <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-10">
@@ -100,7 +102,7 @@ export default function AssetPicker({
               )}
             </div>
             {syncState.errorMessage && (
-              <p className="text-xs text-amber-700 pt-1">{syncState.errorMessage}</p>
+              <p className="text-xs font-medium text-red-700 pt-1">{syncState.errorMessage}</p>
             )}
           </div>
 
@@ -155,18 +157,48 @@ export default function AssetPicker({
 
         {/* Asset Grid */}
         {assetList.length === 0 ? (
-          <div className="py-16 text-center border border-dashed border-slate-300 rounded-xl bg-white">
-            <p className="text-sm text-slate-600">
-              「{query}」に一致するアセットが見つかりませんでした。
-            </p>
-            <button
-              type="button"
-              onClick={() => setQuery('')}
-              className="mt-3 text-sm font-medium text-teal-700 hover:underline cursor-pointer"
-            >
-              絞り込みを解除
-            </button>
-          </div>
+          syncState.status === 'syncing' ? (
+            <div className="py-16 px-6 text-center border border-slate-200 rounded-xl bg-white space-y-3">
+              <RefreshCw className="w-6 h-6 text-teal-700 animate-spin mx-auto" />
+              <p className="text-sm font-medium text-slate-700">
+                GitHub ({playerTarget.label}) から最新アセットを読み込み中...
+              </p>
+            </div>
+          ) : syncState.status === 'error' || Object.keys(scenarios).length === 0 ? (
+            <div className="py-14 px-6 text-center border border-red-200 rounded-xl bg-red-50/70 space-y-3">
+              <AlertCircle className="w-7 h-7 text-red-600 mx-auto" />
+              <p className="text-sm font-semibold text-red-900">
+                アセットを読み込めませんでした（{playerTarget.label}）
+              </p>
+              <p className="text-xs text-red-800 max-w-xl mx-auto break-words">
+                {syncState.errorMessage ||
+                  'GitHubから scenarios.ts を取得できませんでした。ネットワークや連携先リポジトリを確認してください。'}
+              </p>
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={onSyncNow}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg transition-colors cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>GitHubから再同期</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="py-16 text-center border border-dashed border-slate-300 rounded-xl bg-white">
+              <p className="text-sm text-slate-600">
+                「{query}」に一致するアセットが見つかりませんでした。
+              </p>
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                className="mt-3 text-sm font-medium text-teal-700 hover:underline cursor-pointer"
+              >
+                絞り込みを解除
+              </button>
+            </div>
+          )
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {assetList.map((asset) => {

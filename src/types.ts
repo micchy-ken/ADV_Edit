@@ -101,7 +101,7 @@ export interface EditorDraft {
 
 export type SaveStatus = 'idle' | 'unsaved' | 'saving' | 'saved' | 'error';
 
-export type AssetSyncSource = 'github' | 'cache' | 'bundled';
+export type AssetSyncSource = 'github' | 'none';
 
 export type PlayerPlaybackMode = 'standard' | 'cinema' | 'ending' | 'all';
 
