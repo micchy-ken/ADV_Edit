@@ -10,6 +10,7 @@ import {
   BlogTarget,
   BlogVisibility,
   EditorDraft,
+  EnqueueTiktokUploadInput,
   EnqueueYoutubeUploadInput,
   PlayerPlaybackMode,
   PublishJob,
@@ -17,11 +18,14 @@ import {
   RecordJob,
   RecordQueueOptions,
   SaveBlogTargetInput,
+  SaveTiktokAccountInput,
   SaveYoutubeChannelInput,
   SaveStatus,
   ScenarioConfig,
   ScriptTemplate,
   ScriptTemplateKind,
+  TiktokAccount,
+  TiktokUploadJob,
   YoutubeChannel,
   YoutubeUploadJob,
 } from './types';
@@ -95,7 +99,7 @@ interface RecordNotice {
   recordFile: string | null;
   recordError: string | null;
   qualitySummary?: string;
-  kind?: 'record' | 'publish' | 'youtube';
+  kind?: 'record' | 'publish' | 'youtube' | 'tiktok';
   publishedUrl?: string | null;
   publishedLinkLabel?: string;
 }
@@ -177,6 +181,10 @@ export default function App() {
   const [youtubeChannelsAvailable, setYoutubeChannelsAvailable] = useState<boolean>(false);
   const [youtubeUploadJobs, setYoutubeUploadJobs] = useState<YoutubeUploadJob[]>([]);
   const [youtubeJobsAvailable, setYoutubeJobsAvailable] = useState<boolean>(false);
+  const [tiktokAccounts, setTiktokAccounts] = useState<TiktokAccount[]>([]);
+  const [tiktokAccountsAvailable, setTiktokAccountsAvailable] = useState<boolean>(false);
+  const [tiktokUploadJobs, setTiktokUploadJobs] = useState<TiktokUploadJob[]>([]);
+  const [tiktokJobsAvailable, setTiktokJobsAvailable] = useState<boolean>(false);
   const [bgmTracks, setBgmTracks] = useState<BgmTrack[]>([]);
   const [bgmTracksAvailable, setBgmTracksAvailable] = useState<boolean>(false);
   const [blogError, setBlogError] = useState<string | null>(null);
@@ -201,6 +209,8 @@ export default function App() {
   publishJobsRef.current = publishJobs;
   const youtubeUploadJobsRef = useRef<YoutubeUploadJob[]>(youtubeUploadJobs);
   youtubeUploadJobsRef.current = youtubeUploadJobs;
+  const tiktokUploadJobsRef = useRef<TiktokUploadJob[]>(tiktokUploadJobs);
+  tiktokUploadJobsRef.current = tiktokUploadJobs;
 
   const activeDraft = useMemo(
     () => drafts.find((d) => d.id === activeDraftId) ?? null,
@@ -227,6 +237,11 @@ export default function App() {
   const activeYoutubeUploadJobs = useMemo(
     () => youtubeUploadJobs.filter((j) => j.status === 'queued' || j.status === 'uploading'),
     [youtubeUploadJobs]
+  );
+
+  const activeTiktokUploadJobs = useMemo(
+    () => tiktokUploadJobs.filter((j) => j.status === 'queued' || j.status === 'uploading'),
+    [tiktokUploadJobs]
   );
 
   const activeRecordingDrafts = useMemo(
@@ -319,19 +334,25 @@ export default function App() {
     async (options?: { accessKeyOverride?: string; detectCompletions?: boolean }) => {
       setBlogError(null);
       try {
-        const [targetsRes, jobsRes, ytChRes, ytJobsRes, bgmRes] = await Promise.all([
-          draftRepository.listBlogTargets(options?.accessKeyOverride),
-          draftRepository.listPublishJobs(100, options?.accessKeyOverride),
-          draftRepository.listYoutubeChannels(options?.accessKeyOverride),
-          draftRepository.listYoutubeUploadJobs(100, options?.accessKeyOverride),
-          draftRepository.listBgmTracks(options?.accessKeyOverride),
-        ]);
+        const [targetsRes, jobsRes, ytChRes, ytJobsRes, ttAccRes, ttJobsRes, bgmRes] =
+          await Promise.all([
+            draftRepository.listBlogTargets(options?.accessKeyOverride),
+            draftRepository.listPublishJobs(100, options?.accessKeyOverride),
+            draftRepository.listYoutubeChannels(options?.accessKeyOverride),
+            draftRepository.listYoutubeUploadJobs(100, options?.accessKeyOverride),
+            draftRepository.listTiktokAccounts(options?.accessKeyOverride),
+            draftRepository.listTiktokUploadJobs(100, options?.accessKeyOverride),
+            draftRepository.listBgmTracks(options?.accessKeyOverride),
+          ]);
         setBlogTargetsAvailable(targetsRes.available);
         setBlogTargets(targetsRes.available ? targetsRes.targets : []);
         setPublishJobsAvailable(jobsRes.available);
         setYoutubeChannelsAvailable(ytChRes.available);
         setYoutubeChannels(ytChRes.available ? ytChRes.channels : []);
         setYoutubeJobsAvailable(ytJobsRes.available);
+        setTiktokAccountsAvailable(ttAccRes.available);
+        setTiktokAccounts(ttAccRes.available ? ttAccRes.accounts : []);
+        setTiktokJobsAvailable(ttJobsRes.available);
         setBgmTracksAvailable(bgmRes.available);
         setBgmTracks(bgmRes.available ? bgmRes.tracks : []);
 
@@ -406,6 +427,34 @@ export default function App() {
           }
         }
 
+        if (
+          ttJobsRes.available &&
+          options?.detectCompletions &&
+          tiktokUploadJobsRef.current.length > 0
+        ) {
+          const prevTtById = new Map<string, TiktokUploadJob>(
+            tiktokUploadJobsRef.current.map((j) => [j.id, j] as const)
+          );
+          for (const nextJob of ttJobsRes.jobs) {
+            const prevJob = prevTtById.get(nextJob.id);
+            if (!prevJob) continue;
+            const wasActive = prevJob.status === 'queued' || prevJob.status === 'uploading';
+            if (wasActive && (nextJob.status === 'done' || nextJob.status === 'failed')) {
+              newlyFinished.push({
+                id: `tt-${nextJob.id}-${nextJob.finishedAt || Date.now()}`,
+                draftId: nextJob.documentId,
+                title: nextJob.title,
+                status: nextJob.status,
+                recordFile: null,
+                recordError: nextJob.errorMessage,
+                qualitySummary: `${nextJob.accountName}（アプリ受信トレイを確認）`,
+                kind: 'tiktok',
+                publishedUrl: null,
+              });
+            }
+          }
+        }
+
         if (newlyFinished.length > 0) {
           setRecordNotices((prev) => [...newlyFinished, ...prev].slice(0, 6));
           if (
@@ -415,7 +464,12 @@ export default function App() {
           ) {
             for (const notice of newlyFinished) {
               try {
-                const prefix = notice.kind === 'youtube' ? 'YouTubeアップロード' : 'ブログ投稿';
+                const prefix =
+                  notice.kind === 'tiktok'
+                    ? 'TikTok 下書き送信'
+                    : notice.kind === 'youtube'
+                      ? 'YouTubeアップロード'
+                      : 'ブログ投稿';
                 const titleText =
                   notice.status === 'done'
                     ? `${prefix}完了: ${notice.title}`
@@ -424,8 +478,8 @@ export default function App() {
                   notice.status === 'done'
                     ? [notice.qualitySummary, notice.publishedUrl]
                         .filter(Boolean)
-                        .join('\n') || '投稿が完了しました。'
-                    : notice.recordError || '投稿中にエラーが発生しました。';
+                        .join('\n') || '送信が完了しました。'
+                    : notice.recordError || '送信中にエラーが発生しました。';
                 new Notification(titleText, { body: bodyText });
               } catch {
                 // Ignore notification errors
@@ -436,6 +490,7 @@ export default function App() {
 
         setPublishJobs(jobsRes.available ? jobsRes.jobs : []);
         setYoutubeUploadJobs(ytJobsRes.available ? ytJobsRes.jobs : []);
+        setTiktokUploadJobs(ttJobsRes.available ? ttJobsRes.jobs : []);
       } catch (err: unknown) {
         if (err instanceof UnauthorizedError) {
           if (options?.accessKeyOverride) throw err;
@@ -834,6 +889,7 @@ export default function App() {
     if (
       activeImmediatePublishJobs.length === 0 &&
       activeYoutubeUploadJobs.length === 0 &&
+      activeTiktokUploadJobs.length === 0 &&
       view !== 'templates' &&
       view !== 'queue'
     ) {
@@ -859,6 +915,7 @@ export default function App() {
     hasAccessKey,
     activeImmediatePublishJobs.length,
     activeYoutubeUploadJobs.length,
+    activeTiktokUploadJobs.length,
     view,
     loadBlogData,
   ]);
@@ -1569,6 +1626,118 @@ export default function App() {
     }
   };
 
+  const handleSaveTiktokAccount = async (input: SaveTiktokAccountInput): Promise<boolean> => {
+    setBlogError(null);
+    try {
+      const saved = await draftRepository.saveTiktokAccount(input);
+      setTiktokAccounts((prev) => {
+        const exists = prev.some((a) => a.id === saved.id);
+        return exists ? prev.map((a) => (a.id === saved.id ? saved : a)) : [...prev, saved];
+      });
+      showSyncNotice(
+        'success',
+        input.id
+          ? `TikTokアカウント「${saved.name}」を更新しました`
+          : `TikTokアカウント「${saved.name}」を暗号化保存しました`
+      );
+      return true;
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        setBlogError(
+          err instanceof Error ? err.message : 'TikTokアカウントの保存に失敗しました。'
+        );
+      }
+      return false;
+    }
+  };
+
+  const handleDeleteTiktokAccount = async (id: string): Promise<boolean> => {
+    setBlogError(null);
+    try {
+      await draftRepository.deleteTiktokAccount(id);
+      setTiktokAccounts((prev) => prev.filter((a) => a.id !== id));
+      showSyncNotice('success', 'TikTokアカウントを削除しました');
+      return true;
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        setBlogError(
+          err instanceof Error ? err.message : 'TikTokアカウントの削除に失敗しました。'
+        );
+      }
+      return false;
+    }
+  };
+
+  const handleUploadToTiktok = async (input: EnqueueTiktokUploadInput): Promise<boolean> => {
+    setBlogError(null);
+    try {
+      const created = await draftRepository.enqueueTiktokUploadJob(input);
+      setTiktokUploadJobs((prev) => [created, ...prev]);
+      showSyncNotice(
+        'success',
+        `「${created.title}」を ${created.accountName} の TikTok 下書き送信キューに投入しました`
+      );
+      return true;
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        const msg =
+          err instanceof Error ? err.message : 'TikTok送信の登録に失敗しました。';
+        setBlogError(msg);
+        showSyncNotice('error', msg);
+      }
+      return false;
+    }
+  };
+
+  const handleCancelTiktokJob = async (jobId: string): Promise<boolean> => {
+    setBlogError(null);
+    try {
+      await draftRepository.cancelTiktokUploadJob(jobId);
+      setTiktokUploadJobs((prev) =>
+        prev.map((j) =>
+          j.id === jobId
+            ? { ...j, status: 'canceled', finishedAt: new Date().toISOString() }
+            : j
+        )
+      );
+      showSyncNotice('success', 'TikTok下書き送信を取り消しました');
+      return true;
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        setBlogError(
+          err instanceof Error ? err.message : 'TikTok予約の取消に失敗しました。'
+        );
+      }
+      return false;
+    }
+  };
+
+  const handleDeleteTiktokJob = async (jobId: string): Promise<boolean> => {
+    setBlogError(null);
+    try {
+      await draftRepository.deleteTiktokUploadJob(jobId);
+      setTiktokUploadJobs((prev) => prev.filter((j) => j.id !== jobId));
+      return true;
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        setBlogError(
+          err instanceof Error ? err.message : 'TikTok履歴の削除に失敗しました。'
+        );
+      }
+      return false;
+    }
+  };
+
   const handleUpdateActiveDraft = (
     patch: Partial<Pick<EditorDraft, 'title' | 'assetId' | 'content'>>
   ) => {
@@ -2137,6 +2306,9 @@ export default function App() {
             youtubeChannels={youtubeChannels}
             youtubeUploadJobs={youtubeUploadJobs}
             isYoutubeTableAvailable={youtubeChannelsAvailable && youtubeJobsAvailable}
+            tiktokAccounts={tiktokAccounts}
+            tiktokUploadJobs={tiktokUploadJobs}
+            isTiktokTableAvailable={tiktokAccountsAvailable && tiktokJobsAvailable}
             bgmTracks={bgmTracks}
             isBgmTableAvailable={bgmTracksAvailable}
             notificationPermission={notificationPermission}
@@ -2152,6 +2324,10 @@ export default function App() {
             onCancelYoutubeJob={handleCancelYoutubeJob}
             onDeleteYoutubeJob={handleDeleteYoutubeJob}
             onOpenYoutubeSettings={() => void handleSwitchToTemplates('youtube')}
+            onUploadToTiktok={handleUploadToTiktok}
+            onCancelTiktokJob={handleCancelTiktokJob}
+            onDeleteTiktokJob={handleDeleteTiktokJob}
+            onOpenTiktokSettings={() => void handleSwitchToTemplates('tiktok')}
             onOpenDocument={handleOpenDraft}
           />
         ) : view === 'templates' ? (
@@ -2166,6 +2342,8 @@ export default function App() {
             isPublishTableAvailable={publishJobsAvailable}
             youtubeChannels={youtubeChannels}
             isYoutubeTableAvailable={youtubeChannelsAvailable}
+            tiktokAccounts={tiktokAccounts}
+            isTiktokTableAvailable={tiktokAccountsAvailable}
             blogErrorMessage={blogError}
             playerTarget={playerTarget}
             initialTab={templateInitialTab}
@@ -2180,6 +2358,8 @@ export default function App() {
             onDeleteBlogTarget={handleDeleteBlogTarget}
             onSaveYoutubeChannel={handleSaveYoutubeChannel}
             onDeleteYoutubeChannel={handleDeleteYoutubeChannel}
+            onSaveTiktokAccount={handleSaveTiktokAccount}
+            onDeleteTiktokAccount={handleDeleteTiktokAccount}
             onCancelPublishJob={handleCancelPublishJob}
             onDeletePublishJob={handleDeletePublishJob}
             onOpenDocument={handleOpenDraft}
@@ -2291,17 +2471,21 @@ export default function App() {
               )}
               <div className="min-w-0 flex-1 space-y-0.5">
                 <p className="text-xs font-bold">
-                  {notice.kind === 'youtube'
+                  {notice.kind === 'tiktok'
                     ? notice.status === 'done'
-                      ? 'YouTube アップロードが完了しました'
-                      : 'YouTube アップロードに失敗しました'
-                    : notice.kind === 'publish'
+                      ? 'TikTok 下書き送信が完了しました'
+                      : 'TikTok 下書き送信に失敗しました'
+                    : notice.kind === 'youtube'
                       ? notice.status === 'done'
-                        ? 'ブログ投稿が完了しました'
-                        : 'ブログ投稿に失敗しました'
-                      : notice.status === 'done'
-                        ? '録画が完了しました'
-                        : '録画に失敗しました'}
+                        ? 'YouTube アップロードが完了しました'
+                        : 'YouTube アップロードに失敗しました'
+                      : notice.kind === 'publish'
+                        ? notice.status === 'done'
+                          ? 'ブログ投稿が完了しました'
+                          : 'ブログ投稿に失敗しました'
+                        : notice.status === 'done'
+                          ? '録画が完了しました'
+                          : '録画に失敗しました'}
                 </p>
                 <p className="text-xs font-medium truncate opacity-95">{notice.title}</p>
                 {notice.status === 'done' && notice.qualitySummary && (

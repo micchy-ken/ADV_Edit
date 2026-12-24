@@ -10,9 +10,11 @@ import {
   BlogVisibility,
   PublishJob,
   SaveBlogTargetInput,
+  SaveTiktokAccountInput,
   SaveYoutubeChannelInput,
   ScriptTemplate,
   ScriptTemplateKind,
+  TiktokAccount,
   YoutubeChannel,
   YoutubeVisibility,
 } from '../types';
@@ -36,6 +38,7 @@ import {
   Link as LinkIcon,
   Loader2,
   Lock,
+  Music,
   Pencil,
   Plus,
   RefreshCw,
@@ -46,7 +49,7 @@ import {
   Youtube,
 } from 'lucide-react';
 
-export type TemplateManagerTab = 'header' | 'footer' | 'blogs' | 'youtube' | 'publish-jobs';
+export type TemplateManagerTab = 'header' | 'footer' | 'blogs' | 'youtube' | 'tiktok' | 'publish-jobs';
 
 interface TemplateManagerViewProps {
   templates: ScriptTemplate[];
@@ -59,6 +62,8 @@ interface TemplateManagerViewProps {
   isPublishTableAvailable: boolean;
   youtubeChannels: YoutubeChannel[];
   isYoutubeTableAvailable: boolean;
+  tiktokAccounts: TiktokAccount[];
+  isTiktokTableAvailable: boolean;
   blogErrorMessage: string | null;
   playerTarget: PlayerTargetConfig;
   initialTab?: TemplateManagerTab;
@@ -78,6 +83,8 @@ interface TemplateManagerViewProps {
   onDeleteBlogTarget: (id: string) => Promise<boolean>;
   onSaveYoutubeChannel: (input: SaveYoutubeChannelInput) => Promise<boolean>;
   onDeleteYoutubeChannel: (id: string) => Promise<boolean>;
+  onSaveTiktokAccount: (input: SaveTiktokAccountInput) => Promise<boolean>;
+  onDeleteTiktokAccount: (id: string) => Promise<boolean>;
   onCancelPublishJob: (jobId: string) => Promise<boolean>;
   onDeletePublishJob: (jobId: string) => Promise<boolean>;
   onOpenDocument: (documentId: string) => void;
@@ -158,6 +165,8 @@ export default function TemplateManagerView({
   isPublishTableAvailable,
   youtubeChannels,
   isYoutubeTableAvailable,
+  tiktokAccounts,
+  isTiktokTableAvailable,
   blogErrorMessage,
   playerTarget,
   initialTab = 'header',
@@ -169,6 +178,8 @@ export default function TemplateManagerView({
   onDeleteBlogTarget,
   onSaveYoutubeChannel,
   onDeleteYoutubeChannel,
+  onSaveTiktokAccount,
+  onDeleteTiktokAccount,
   onCancelPublishJob,
   onDeletePublishJob,
   onOpenDocument,
@@ -219,6 +230,17 @@ export default function TemplateManagerView({
   const [ytSortOrder, setYtSortOrder] = useState('0');
   const [isSavingYt, setIsSavingYt] = useState(false);
   const [confirmDeleteYtId, setConfirmDeleteYtId] = useState<string | null>(null);
+
+  // TikTok Account editor state
+  const [editingTtId, setEditingTtId] = useState<string | 'new' | null>(null);
+  const [ttName, setTtName] = useState('');
+  const [ttClientKey, setTtClientKey] = useState('');
+  const [ttClientSecret, setTtClientSecret] = useState('');
+  const [ttRefreshToken, setTtRefreshToken] = useState('');
+  const [showTtSecrets, setShowTtSecrets] = useState(false);
+  const [ttSortOrder, setTtSortOrder] = useState('0');
+  const [isSavingTt, setIsSavingTt] = useState(false);
+  const [confirmDeleteTtId, setConfirmDeleteTtId] = useState<string | null>(null);
 
   const headerTemplates = useMemo(
     () =>
@@ -497,6 +519,73 @@ export default function TemplateManagerView({
     }
   };
 
+  const sortedTiktokAccounts = useMemo(
+    () =>
+      [...tiktokAccounts].sort((a, b) => {
+        if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+        return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+      }),
+    [tiktokAccounts]
+  );
+
+  const openCreateTt = () => {
+    setEditingTtId('new');
+    setTtName('');
+    setTtClientKey('');
+    setTtClientSecret('');
+    setTtRefreshToken('');
+    setShowTtSecrets(false);
+    setTtSortOrder(String(sortedTiktokAccounts.length * 10));
+    setConfirmDeleteTtId(null);
+  };
+
+  const openEditTt = (acc: TiktokAccount) => {
+    setEditingTtId(acc.id);
+    setTtName(acc.name);
+    setTtClientKey('');
+    setTtClientSecret('');
+    setTtRefreshToken('');
+    setShowTtSecrets(false);
+    setTtSortOrder(String(acc.sortOrder));
+    setConfirmDeleteTtId(null);
+  };
+
+  const closeTtForm = () => {
+    setEditingTtId(null);
+    setTtClientKey('');
+    setTtClientSecret('');
+    setTtRefreshToken('');
+    setShowTtSecrets(false);
+  };
+
+  const handleSubmitTt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ttName.trim() || isSavingTt) return;
+    if (
+      editingTtId === 'new' &&
+      (!ttClientKey.trim() || !ttClientSecret.trim() || !ttRefreshToken.trim())
+    ) {
+      return;
+    }
+
+    setIsSavingTt(true);
+    const parsedOrder = Number(ttSortOrder);
+    const sortOrder = Number.isFinite(parsedOrder) ? Math.round(parsedOrder) : 0;
+    try {
+      const ok = await onSaveTiktokAccount({
+        id: editingTtId === 'new' ? null : editingTtId,
+        name: ttName.trim(),
+        clientKey: ttClientKey.trim() || undefined,
+        clientSecret: ttClientSecret.trim() || undefined,
+        refreshToken: ttRefreshToken.trim() || undefined,
+        sortOrder,
+      });
+      if (ok) closeTtForm();
+    } finally {
+      setIsSavingTt(false);
+    }
+  };
+
   const kindLabel = activeKind === 'header' ? 'ヘッダ' : 'フッタ';
 
   return (
@@ -511,7 +600,7 @@ export default function TemplateManagerView({
             </h1>
           </div>
           <p className="text-xs text-slate-500 tabular-nums">
-            ヘッダ {headerTemplates.length} 件 · フッタ {footerTemplates.length} 件 · ブログ {blogTargets.length} 件 · YouTube {youtubeChannels.length} 件 · 投稿履歴 {publishJobs.length} 件
+            ヘッダ {headerTemplates.length} 件 · フッタ {footerTemplates.length} 件 · ブログ {blogTargets.length} 件 · YouTube {youtubeChannels.length} 件 · TikTok {tiktokAccounts.length} 件 · 投稿履歴 {publishJobs.length} 件
           </p>
         </div>
 
@@ -559,6 +648,18 @@ export default function TemplateManagerView({
             >
               <Plus className="w-4 h-4" />
               <span>YouTube チャンネルを登録</span>
+            </button>
+          )}
+
+          {activeTab === 'tiktok' && (
+            <button
+              type="button"
+              onClick={openCreateTt}
+              disabled={!isTiktokTableAvailable}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 disabled:text-slate-500 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              <span>TikTok アカウントを登録</span>
             </button>
           )}
         </div>
@@ -638,6 +739,7 @@ export default function TemplateManagerView({
             closeTplForm();
             closeBlogForm();
             closeYtForm();
+            closeTtForm();
           }}
           className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
             activeTab === 'youtube'
@@ -648,6 +750,28 @@ export default function TemplateManagerView({
           <Youtube className="w-3.5 h-3.5 text-red-600" />
           <span>YouTube連携</span>
           <span className="text-slate-400 font-normal">({youtubeChannels.length})</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'tiktok'}
+          onClick={() => {
+            setActiveTab('tiktok');
+            closeTplForm();
+            closeBlogForm();
+            closeYtForm();
+            closeTtForm();
+          }}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+            activeTab === 'tiktok'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Music className="w-3.5 h-3.5 text-slate-900" />
+          <span>TikTok連携</span>
+          <span className="text-slate-400 font-normal">({tiktokAccounts.length})</span>
         </button>
 
         <button
@@ -1724,7 +1848,285 @@ export default function TemplateManagerView({
         </>
       )}
 
-      {/* ==================== TAB 5: PUBLISH JOBS (SCHEDULED & HISTORY) ==================== */}
+      {/* ==================== TAB 5: TIKTOK ACCOUNTS ==================== */}
+      {activeTab === 'tiktok' && (
+        <>
+          {!isTiktokTableAvailable && (
+            <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs sm:text-sm text-amber-950 space-y-1.5">
+              <p className="font-bold flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+                <span>TikTok 連携用テーブル（tiktok_accounts / tiktok_upload_jobs）が未作成です</span>
+              </p>
+              <p className="text-amber-900 leading-relaxed">
+                PostgreSQL に{' '}
+                <code className="font-mono bg-amber-100 px-1.5 py-0.5 rounded">
+                  tiktok_publishing.sql
+                </code>{' '}
+                を適用して PostgREST を再読み込みすると、録画キューからの TikTok Inbox（下書き）送信が有効になります。
+              </p>
+            </div>
+          )}
+
+          {editingTtId !== null && (
+            <form
+              onSubmit={handleSubmitTt}
+              className="bg-white border-2 border-slate-900 rounded-xl p-5 space-y-4 shadow-sm"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Music className="w-4 h-4 text-slate-900" />
+                  <h2 className="text-sm sm:text-base font-bold text-slate-900">
+                    {editingTtId === 'new'
+                      ? 'TikTok アカウントを登録（Inbox 下書き送信）'
+                      : 'TikTok アカウント設定を編集'}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeTtForm}
+                  aria-label="閉じる"
+                  className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div className="sm:col-span-3 space-y-1">
+                  <label htmlFor="tt-acc-name" className="block text-xs font-semibold text-slate-700">
+                    アカウント表示名
+                  </label>
+                  <input
+                    id="tt-acc-name"
+                    type="text"
+                    required
+                    value={ttName}
+                    onChange={(e) => setTtName(e.target.value)}
+                    placeholder="例: メイン TikTok"
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="tt-acc-order" className="block text-xs font-semibold text-slate-700">
+                    表示順
+                  </label>
+                  <input
+                    id="tt-acc-order"
+                    type="number"
+                    step={1}
+                    value={ttSortOrder}
+                    onChange={(e) => setTtSortOrder(e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-semibold tabular-nums bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
+                  />
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                    <Lock className="w-3.5 h-3.5 text-teal-700" />
+                    <span>
+                      TikTok OAuth 2.0 認証情報
+                      {editingTtId !== 'new' && '（変更する項目のみ入力・空欄で既存を維持）'}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowTtSecrets((p) => !p)}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                  >
+                    {showTtSecrets ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    <span>{showTtSecrets ? '隠す' : '表示'}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label htmlFor="tt-client-key" className="block text-[11px] font-semibold text-slate-700">
+                      Client Key
+                    </label>
+                    <input
+                      id="tt-client-key"
+                      type={showTtSecrets ? 'text' : 'password'}
+                      required={editingTtId === 'new'}
+                      autoComplete="new-password"
+                      value={ttClientKey}
+                      onChange={(e) => setTtClientKey(e.target.value)}
+                      placeholder={
+                        editingTtId === 'new'
+                          ? 'sbaw... / aw...'
+                          : '暗号化保存済み（変更しない場合は空欄）'
+                      }
+                      className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="tt-client-secret" className="block text-[11px] font-semibold text-slate-700">
+                      Client Secret
+                    </label>
+                    <input
+                      id="tt-client-secret"
+                      type={showTtSecrets ? 'text' : 'password'}
+                      required={editingTtId === 'new'}
+                      autoComplete="new-password"
+                      value={ttClientSecret}
+                      onChange={(e) => setTtClientSecret(e.target.value)}
+                      placeholder={
+                        editingTtId === 'new'
+                          ? 'TikTok Developer の Client Secret'
+                          : '暗号化保存済み（変更しない場合は空欄）'
+                      }
+                      className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="tt-refresh-token" className="block text-[11px] font-semibold text-slate-700">
+                    Refresh Token（初回のみ `node tiktok-auth-helper.js` で取得）
+                  </label>
+                  <input
+                    id="tt-refresh-token"
+                    type={showTtSecrets ? 'text' : 'password'}
+                    required={editingTtId === 'new'}
+                    autoComplete="new-password"
+                    value={ttRefreshToken}
+                    onChange={(e) => setTtRefreshToken(e.target.value)}
+                    placeholder={
+                      editingTtId === 'new'
+                        ? 'rft....'
+                        : '暗号化保存済み（再取得した場合のみ貼り付け）'
+                    }
+                    className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
+                  />
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  認証情報は PostgreSQL 内で即座に AES-256 暗号化されます。TikTok 側からトークン更新が返った場合もワーカーが自動で暗号化更新します。
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={closeTtForm}
+                  className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg cursor-pointer"
+                >
+                  キャンセル
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    isSavingTt ||
+                    !ttName.trim() ||
+                    (editingTtId === 'new' &&
+                      (!ttClientKey.trim() || !ttClientSecret.trim() || !ttRefreshToken.trim()))
+                  }
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 disabled:text-slate-500 rounded-lg transition-colors cursor-pointer"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>{isSavingTt ? '暗号化保存中...' : '暗号化して保存'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {sortedTiktokAccounts.length === 0 && editingTtId === null ? (
+            <div className="py-14 px-6 bg-white border border-slate-200 rounded-xl text-center space-y-3">
+              <Music className="w-8 h-8 text-slate-300 mx-auto" />
+              <p className="text-sm font-medium text-slate-700">
+                登録済みの TikTok アカウントはまだありません。
+              </p>
+              <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+                TikTok Content Posting API（Inbox 下書き送信）の認証情報を登録すると、録画キューからスマホの TikTok アプリ受信トレイへ直接動画を送れます（公式トレンド音源をスマホで乗せて公開する運用に最適です）。
+              </p>
+              {isTiktokTableAvailable && (
+                <button
+                  type="button"
+                  onClick={openCreateTt}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>最初のアカウントを登録</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {sortedTiktokAccounts.map((acc) => (
+                <div
+                  key={acc.id}
+                  className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <Music className="w-4 h-4 text-slate-900 shrink-0" />
+                    <h3 className="text-sm sm:text-base font-bold text-slate-900 break-words">
+                      {acc.name}
+                    </h3>
+                    {acc.hasCredentials ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full">
+                        <Lock className="w-3 h-3" />
+                        <span>OAuth暗号化保存済み</span>
+                      </span>
+                    ) : (
+                      <span className="px-2 py-0.5 text-[10px] font-bold bg-red-50 text-red-700 border border-red-200 rounded-full">
+                        認証情報未設定
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openEditTt(acc)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>編集</span>
+                    </button>
+
+                    {confirmDeleteTtId === acc.id ? (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteTtId(null)}
+                          className="px-2 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                        >
+                          戻す
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const ok = await onDeleteTiktokAccount(acc.id);
+                            if (ok) {
+                              setConfirmDeleteTtId(null);
+                              if (editingTtId === acc.id) closeTtForm();
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>削除確定</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteTtId(acc.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-red-700 bg-white border border-red-200 rounded-lg hover:bg-red-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>削除</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ==================== TAB 6: PUBLISH JOBS (SCHEDULED & HISTORY) ==================== */}
       {activeTab === 'publish-jobs' && (
         <>
           {!isPublishTableAvailable && (

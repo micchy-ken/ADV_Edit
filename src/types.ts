@@ -499,3 +499,103 @@ export interface BgmTrack {
   sizeBytes: number | null;
   updatedAt: string;
 }
+
+export type TiktokUploadJobStatus = 'queued' | 'uploading' | 'done' | 'failed' | 'canceled';
+
+/**
+ * Raw row schema returned by PostgREST `tiktok_accounts_public` view (never contains credentials).
+ */
+export interface TiktokAccountRecord {
+  id: string;
+  name?: string | null;
+  has_credentials?: boolean | null;
+  sort_order?: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TiktokAccount {
+  id: string;
+  name: string;
+  hasCredentials: boolean;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SaveTiktokAccountInput {
+  id?: string | null;
+  name: string;
+  clientKey?: string;
+  clientSecret?: string;
+  refreshToken?: string;
+  sortOrder: number;
+}
+
+/**
+ * Raw row schema returned by PostgREST `tiktok_upload_jobs` table.
+ */
+export interface TiktokUploadJobRecord {
+  id: string;
+  record_job_id?: string | null;
+  document_id: string;
+  tiktok_account_id: string;
+  account_name?: string | null;
+  video_filename?: string | null;
+  video_format?: RecordFormat | string | null;
+  video_mode?: RecordMode | string | null;
+  title?: string | null;
+  bgm_filename?: string | null;
+  bgm_volume?: number | null;
+  ed_bgm_filename?: string | null;
+  ed_bgm_volume?: number | null;
+  ed_start_sec?: number | null;
+  bgm_fade_out_sec?: number | null;
+  status?: TiktokUploadJobStatus | string | null;
+  tiktok_publish_id?: string | null;
+  error_message?: string | null;
+  created_at: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+}
+
+export interface TiktokUploadJob {
+  id: string;
+  recordJobId: string | null;
+  documentId: string;
+  tiktokAccountId: string;
+  accountName: string;
+  videoFilename: string;
+  videoFormat: RecordFormat;
+  videoMode: RecordMode;
+  title: string;
+  bgmFilename: string | null;
+  bgmVolume: number;
+  edBgmFilename: string | null;
+  edBgmVolume: number;
+  edStartSec: number | null;
+  bgmFadeOutSec: number;
+  status: TiktokUploadJobStatus;
+  tiktokPublishId: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface EnqueueTiktokUploadInput {
+  recordJobId: string | null;
+  documentId: string;
+  tiktokAccountId: string;
+  accountName: string;
+  videoFilename: string;
+  videoFormat: RecordFormat;
+  videoMode: RecordMode;
+  title: string;
+  bgmFilename?: string | null;
+  bgmVolume?: number;
+  edBgmFilename?: string | null;
+  edBgmVolume?: number;
+  edStartSec?: number | null;
+  bgmFadeOutSec?: number;
+}

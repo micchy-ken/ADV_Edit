@@ -14,6 +14,7 @@ import {
   DocumentEyecatchRecord,
   DocumentRecord,
   EditorDraft,
+  EnqueueTiktokUploadInput,
   EnqueueYoutubeUploadInput,
   PublishJob,
   PublishJobRecord,
@@ -28,11 +29,17 @@ import {
   RecordResolution,
   RecordStatus,
   SaveBlogTargetInput,
+  SaveTiktokAccountInput,
   SaveYoutubeChannelInput,
   ScenarioConfig,
   ScriptTemplate,
   ScriptTemplateKind,
   ScriptTemplateRecord,
+  TiktokAccount,
+  TiktokAccountRecord,
+  TiktokUploadJob,
+  TiktokUploadJobRecord,
+  TiktokUploadJobStatus,
   YoutubeChannel,
   YoutubeChannelRecord,
   YoutubeUploadJob,
@@ -450,6 +457,82 @@ function mapYoutubeUploadJobRow(row: YoutubeUploadJobRecord): YoutubeUploadJob {
     youtubeUrl:
       typeof row.youtube_url === 'string' && row.youtube_url.trim() ? row.youtube_url : null,
     thumbnailApplied: Boolean(row.thumbnail_applied),
+    errorMessage:
+      typeof row.error_message === 'string' && row.error_message.trim() ? row.error_message : null,
+    createdAt: row.created_at,
+    startedAt:
+      typeof row.started_at === 'string' && row.started_at.trim() ? row.started_at : null,
+    finishedAt:
+      typeof row.finished_at === 'string' && row.finished_at.trim() ? row.finished_at : null,
+  };
+}
+
+function normalizeTiktokUploadStatus(value: unknown): TiktokUploadJobStatus {
+  if (
+    value === 'queued' ||
+    value === 'uploading' ||
+    value === 'done' ||
+    value === 'failed' ||
+    value === 'canceled'
+  ) {
+    return value;
+  }
+  return 'queued';
+}
+
+function mapTiktokAccountRow(row: TiktokAccountRecord): TiktokAccount {
+  return {
+    id: row.id,
+    name: typeof row.name === 'string' && row.name.trim() ? row.name : 'TikTokアカウント',
+    hasCredentials: Boolean(row.has_credentials),
+    sortOrder: typeof row.sort_order === 'number' && Number.isFinite(row.sort_order) ? row.sort_order : 0,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapTiktokUploadJobRow(row: TiktokUploadJobRecord): TiktokUploadJob {
+  return {
+    id: row.id,
+    recordJobId:
+      typeof row.record_job_id === 'string' && row.record_job_id.trim() ? row.record_job_id : null,
+    documentId: row.document_id,
+    tiktokAccountId: row.tiktok_account_id,
+    accountName:
+      typeof row.account_name === 'string' && row.account_name.trim() ? row.account_name : 'TikTok',
+    videoFilename: typeof row.video_filename === 'string' ? row.video_filename : '',
+    videoFormat: normalizeRecordFormat(row.video_format),
+    videoMode: normalizeRecordMode(row.video_mode),
+    title: typeof row.title === 'string' && row.title.trim() ? row.title : '無題',
+    bgmFilename:
+      typeof row.bgm_filename === 'string' && row.bgm_filename.trim()
+        ? row.bgm_filename.trim()
+        : null,
+    bgmVolume:
+      typeof row.bgm_volume === 'number' && Number.isFinite(row.bgm_volume)
+        ? Math.max(5, Math.min(100, Math.round(row.bgm_volume)))
+        : 50,
+    edBgmFilename:
+      typeof row.ed_bgm_filename === 'string' && row.ed_bgm_filename.trim()
+        ? row.ed_bgm_filename.trim()
+        : null,
+    edBgmVolume:
+      typeof row.ed_bgm_volume === 'number' && Number.isFinite(row.ed_bgm_volume)
+        ? Math.max(5, Math.min(100, Math.round(row.ed_bgm_volume)))
+        : 60,
+    edStartSec:
+      typeof row.ed_start_sec === 'number' && Number.isFinite(row.ed_start_sec)
+        ? row.ed_start_sec
+        : null,
+    bgmFadeOutSec:
+      typeof row.bgm_fade_out_sec === 'number' && Number.isFinite(row.bgm_fade_out_sec)
+        ? row.bgm_fade_out_sec
+        : 2.0,
+    status: normalizeTiktokUploadStatus(row.status),
+    tiktokPublishId:
+      typeof row.tiktok_publish_id === 'string' && row.tiktok_publish_id.trim()
+        ? row.tiktok_publish_id
+        : null,
     errorMessage:
       typeof row.error_message === 'string' && row.error_message.trim() ? row.error_message : null,
     createdAt: row.created_at,
@@ -1488,6 +1571,154 @@ class PostgrestDraftRepository {
       }
       throw err;
     }
+  }
+
+  async listTiktokAccounts(
+    accessKeyOverride?: string
+  ): Promise<{ available: boolean; accounts: TiktokAccount[] }> {
+    try {
+      const res = await postgrestFetch(
+        '/tiktok_accounts_public?select=*&order=sort_order.asc,updated_at.desc',
+        { method: 'GET', accessKeyOverride }
+      );
+      const rows = (await res.json()) as TiktokAccountRecord[];
+      if (!Array.isArray(rows)) return { available: true, accounts: [] };
+      return { available: true, accounts: rows.map(mapTiktokAccountRow) };
+    } catch (err: unknown) {
+      if (err instanceof ApiRequestError && err.status === 404) {
+        return { available: false, accounts: [] };
+      }
+      throw err;
+    }
+  }
+
+  async saveTiktokAccount(input: SaveTiktokAccountInput): Promise<TiktokAccount> {
+    const res = await postgrestFetch('/rpc/save_tiktok_account', {
+      method: 'POST',
+      body: {
+        p_id: input.id || null,
+        p_name: input.name.trim(),
+        p_client_key: input.clientKey && input.clientKey.trim() ? input.clientKey.trim() : null,
+        p_client_secret:
+          input.clientSecret && input.clientSecret.trim() ? input.clientSecret.trim() : null,
+        p_refresh_token:
+          input.refreshToken && input.refreshToken.trim() ? input.refreshToken.trim() : null,
+        p_sort_order: Number.isFinite(input.sortOrder) ? Math.round(input.sortOrder) : 0,
+      },
+    });
+    const data = (await res.json()) as TiktokAccountRecord | TiktokAccountRecord[];
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || !row.id) {
+      throw new ApiRequestError(500, 'TikTok アカウントの保存レスポンスが空でした。');
+    }
+    return mapTiktokAccountRow(row);
+  }
+
+  async deleteTiktokAccount(id: string): Promise<void> {
+    assertValidDocumentId(id);
+    await postgrestFetch('/rpc/delete_tiktok_account', {
+      method: 'POST',
+      body: { p_id: id.trim() },
+    });
+  }
+
+  async listTiktokUploadJobs(
+    limit = 100,
+    accessKeyOverride?: string
+  ): Promise<{ available: boolean; jobs: TiktokUploadJob[] }> {
+    try {
+      const safeLimit = Math.max(1, Math.min(300, limit));
+      const res = await postgrestFetch(
+        `/tiktok_upload_jobs?select=*&order=created_at.desc&limit=${safeLimit}`,
+        { method: 'GET', accessKeyOverride }
+      );
+      const rows = (await res.json()) as TiktokUploadJobRecord[];
+      if (!Array.isArray(rows)) return { available: true, jobs: [] };
+      return { available: true, jobs: rows.map(mapTiktokUploadJobRow) };
+    } catch (err: unknown) {
+      if (err instanceof ApiRequestError && err.status === 404) {
+        return { available: false, jobs: [] };
+      }
+      throw err;
+    }
+  }
+
+  async enqueueTiktokUploadJob(input: EnqueueTiktokUploadInput): Promise<TiktokUploadJob> {
+    assertValidDocumentId(input.documentId);
+    assertValidDocumentId(input.tiktokAccountId);
+    if (input.recordJobId) {
+      assertValidDocumentId(input.recordJobId);
+    }
+
+    const body: Record<string, unknown> = {
+      record_job_id: input.recordJobId || null,
+      document_id: input.documentId.trim(),
+      tiktok_account_id: input.tiktokAccountId.trim(),
+      account_name: input.accountName.trim() || 'TikTok',
+      video_filename: input.videoFilename.trim(),
+      video_format: input.videoFormat,
+      video_mode: input.videoMode,
+      title: input.title.trim().slice(0, 120) || '無題',
+      status: 'queued',
+    };
+    if (input.bgmFilename && input.bgmFilename.trim()) {
+      body.bgm_filename = input.bgmFilename.trim();
+      body.bgm_volume =
+        typeof input.bgmVolume === 'number' && Number.isFinite(input.bgmVolume)
+          ? Math.max(5, Math.min(100, Math.round(input.bgmVolume)))
+          : 50;
+    }
+    if (input.edBgmFilename && input.edBgmFilename.trim()) {
+      body.ed_bgm_filename = input.edBgmFilename.trim();
+      body.ed_bgm_volume =
+        typeof input.edBgmVolume === 'number' && Number.isFinite(input.edBgmVolume)
+          ? Math.max(5, Math.min(100, Math.round(input.edBgmVolume)))
+          : 60;
+    }
+    if (
+      typeof input.edStartSec === 'number' &&
+      Number.isFinite(input.edStartSec) &&
+      input.edStartSec >= 0
+    ) {
+      body.ed_start_sec = Number(input.edStartSec.toFixed(2));
+    }
+    if (
+      typeof input.bgmFadeOutSec === 'number' &&
+      Number.isFinite(input.bgmFadeOutSec) &&
+      input.bgmFadeOutSec > 0
+    ) {
+      body.bgm_fade_out_sec = Number(input.bgmFadeOutSec.toFixed(2));
+    }
+
+    const res = await postgrestFetch('/tiktok_upload_jobs', {
+      method: 'POST',
+      extraHeaders: { Prefer: 'return=representation' },
+      body,
+    });
+    const data = (await res.json()) as TiktokUploadJobRecord | TiktokUploadJobRecord[];
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || !row.id) {
+      throw new ApiRequestError(500, 'TikTok 送信ジョブの作成レスポンスが空でした。');
+    }
+    return mapTiktokUploadJobRow(row);
+  }
+
+  async cancelTiktokUploadJob(jobId: string): Promise<void> {
+    const encodedId = assertValidDocumentId(jobId);
+    await postgrestFetch(`/tiktok_upload_jobs?id=eq.${encodedId}&status=eq.queued`, {
+      method: 'PATCH',
+      body: {
+        status: 'canceled',
+        finished_at: new Date().toISOString(),
+      },
+    });
+  }
+
+  async deleteTiktokUploadJob(jobId: string): Promise<void> {
+    const encodedId = assertValidDocumentId(jobId);
+    await postgrestFetch(`/tiktok_upload_jobs?id=eq.${encodedId}`, {
+      method: 'DELETE',
+    });
   }
 
   async cancelPublishJob(jobId: string): Promise<void> {
