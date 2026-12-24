@@ -407,6 +407,7 @@ function mapYoutubeUploadJobRow(row: YoutubeUploadJobRecord): YoutubeUploadJob {
         : 'YouTube',
     videoFilename: typeof row.video_filename === 'string' ? row.video_filename : '',
     videoFormat: normalizeRecordFormat(row.video_format),
+    videoMode: normalizeRecordMode(row.video_mode),
     title: typeof row.title === 'string' && row.title.trim() ? row.title : '無題',
     description: typeof row.description === 'string' ? row.description : '',
     tags: typeof row.tags === 'string' ? row.tags : '',
@@ -425,6 +426,22 @@ function mapYoutubeUploadJobRow(row: YoutubeUploadJobRecord): YoutubeUploadJob {
       typeof row.bgm_volume === 'number' && Number.isFinite(row.bgm_volume)
         ? Math.max(5, Math.min(100, Math.round(row.bgm_volume)))
         : 50,
+    edBgmFilename:
+      typeof row.ed_bgm_filename === 'string' && row.ed_bgm_filename.trim()
+        ? row.ed_bgm_filename.trim()
+        : null,
+    edBgmVolume:
+      typeof row.ed_bgm_volume === 'number' && Number.isFinite(row.ed_bgm_volume)
+        ? Math.max(5, Math.min(100, Math.round(row.ed_bgm_volume)))
+        : 60,
+    edStartSec:
+      typeof row.ed_start_sec === 'number' && Number.isFinite(row.ed_start_sec)
+        ? row.ed_start_sec
+        : null,
+    bgmFadeOutSec:
+      typeof row.bgm_fade_out_sec === 'number' && Number.isFinite(row.bgm_fade_out_sec)
+        ? row.bgm_fade_out_sec
+        : 2.0,
     status: normalizeYoutubeUploadStatus(row.status),
     youtubeVideoId:
       typeof row.youtube_video_id === 'string' && row.youtube_video_id.trim()
@@ -1377,6 +1394,32 @@ class PostgrestDraftRepository {
           ? Math.max(5, Math.min(100, Math.round(input.bgmVolume)))
           : 50;
       body.bgm_volume = vol;
+    }
+    if (input.edBgmFilename && input.edBgmFilename.trim()) {
+      body.ed_bgm_filename = input.edBgmFilename.trim();
+      const edVol =
+        typeof input.edBgmVolume === 'number' && Number.isFinite(input.edBgmVolume)
+          ? Math.max(5, Math.min(100, Math.round(input.edBgmVolume)))
+          : 60;
+      body.ed_bgm_volume = edVol;
+    }
+    if (input.videoMode && (input.edBgmFilename || input.videoMode !== 'cinema')) {
+      body.video_mode = input.videoMode;
+    }
+    if (
+      typeof input.edStartSec === 'number' &&
+      Number.isFinite(input.edStartSec) &&
+      input.edStartSec >= 0
+    ) {
+      body.ed_start_sec = Number(input.edStartSec.toFixed(2));
+    }
+    if (
+      typeof input.bgmFadeOutSec === 'number' &&
+      Number.isFinite(input.bgmFadeOutSec) &&
+      input.bgmFadeOutSec > 0 &&
+      (input.bgmFilename || input.edBgmFilename)
+    ) {
+      body.bgm_fade_out_sec = Number(input.bgmFadeOutSec.toFixed(2));
     }
 
     const res = await postgrestFetch('/youtube_upload_jobs', {

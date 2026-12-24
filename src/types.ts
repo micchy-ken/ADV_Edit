@@ -399,6 +399,7 @@ export interface YoutubeUploadJobRecord {
   channel_name?: string | null;
   video_filename?: string | null;
   video_format?: RecordFormat | string | null;
+  video_mode?: RecordMode | string | null;
   title?: string | null;
   description?: string | null;
   tags?: string | null;
@@ -409,6 +410,10 @@ export interface YoutubeUploadJobRecord {
   use_eyecatch_thumbnail?: boolean | null;
   bgm_filename?: string | null;
   bgm_volume?: number | null;
+  ed_bgm_filename?: string | null;
+  ed_bgm_volume?: number | null;
+  ed_start_sec?: number | null;
+  bgm_fade_out_sec?: number | null;
   status?: YoutubeUploadJobStatus | string | null;
   youtube_video_id?: string | null;
   youtube_url?: string | null;
@@ -427,6 +432,7 @@ export interface YoutubeUploadJob {
   channelName: string;
   videoFilename: string;
   videoFormat: RecordFormat;
+  videoMode: RecordMode;
   title: string;
   description: string;
   tags: string;
@@ -437,6 +443,10 @@ export interface YoutubeUploadJob {
   useEyecatchThumbnail: boolean;
   bgmFilename: string | null;
   bgmVolume: number;
+  edBgmFilename: string | null;
+  edBgmVolume: number;
+  edStartSec: number | null;
+  bgmFadeOutSec: number;
   status: YoutubeUploadJobStatus;
   youtubeVideoId: string | null;
   youtubeUrl: string | null;
@@ -454,6 +464,7 @@ export interface EnqueueYoutubeUploadInput {
   channelName: string;
   videoFilename: string;
   videoFormat: RecordFormat;
+  videoMode?: RecordMode;
   title: string;
   description: string;
   tags: string;
@@ -464,6 +475,10 @@ export interface EnqueueYoutubeUploadInput {
   useEyecatchThumbnail: boolean;
   bgmFilename?: string | null;
   bgmVolume?: number;
+  edBgmFilename?: string | null;
+  edBgmVolume?: number;
+  edStartSec?: number | null;
+  bgmFadeOutSec?: number;
 }
 
 /**

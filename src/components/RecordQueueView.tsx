@@ -507,7 +507,19 @@ export default function RecordQueueView({
                             {uj.bgmFilename && (
                               <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200 rounded max-w-[160px] truncate">
                                 <Music className="w-2.5 h-2.5 shrink-0" />
-                                <span className="truncate">{uj.bgmFilename.replace(/\.[^.]+$/, '')}</span>
+                                <span className="truncate">
+                                  {uj.edBgmFilename ? '本編:' : ''}
+                                  {uj.bgmFilename.replace(/\.[^.]+$/, '')}
+                                </span>
+                              </span>
+                            )}
+
+                            {uj.edBgmFilename && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-semibold bg-purple-50 text-purple-800 border border-purple-200 rounded max-w-[160px] truncate">
+                                <Music className="w-2.5 h-2.5 shrink-0" />
+                                <span className="truncate">
+                                  ED:{uj.edBgmFilename.replace(/\.[^.]+$/, '')}
+                                </span>
                               </span>
                             )}
 

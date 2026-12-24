@@ -87,6 +87,20 @@ export default function YoutubeUploadModal({
 
   const initialChannel = sortedChannels[0] || null;
   const isVertical = job.format === 'vertical';
+  const isEndingOnly = job.mode === 'ending';
+  const isAllMode = job.mode === 'all';
+  const autoEdStartSec = useMemo(() => {
+    if (!isAllMode) return null;
+    if (
+      job.videoDurationSec !== null &&
+      Number.isFinite(job.videoDurationSec) &&
+      job.videoDurationSec > 0
+    ) {
+      // record-doc.js は ED 終了後に TAIL_WAIT_MS (0.3s) 待機して終了する
+      return Number(Math.max(0, job.videoDurationSec - job.duration - 0.3).toFixed(1));
+    }
+    return null;
+  }, [isAllMode, job.videoDurationSec, job.duration]);
 
   const [selectedChannelId, setSelectedChannelId] = useState<string>(initialChannel?.id || '');
   const [title, setTitle] = useState<string>(job.title.slice(0, 100));
@@ -116,6 +130,11 @@ export default function YoutubeUploadModal({
   const [useEyecatchThumbnail, setUseEyecatchThumbnail] = useState<boolean>(true);
   const [selectedBgmFilename, setSelectedBgmFilename] = useState<string>('');
   const [bgmVolume, setBgmVolume] = useState<number>(50);
+  const [selectedEdBgmFilename, setSelectedEdBgmFilename] = useState<string>('');
+  const [edBgmVolume, setEdBgmVolume] = useState<number>(60);
+  const [edStartSecInput, setEdStartSecInput] = useState<string>(() =>
+    autoEdStartSec !== null ? String(autoEdStartSec) : ''
+  );
   const [eyecatch, setEyecatch] = useState<DocumentEyecatch | null>(null);
   const [isLoadingEyecatch, setIsLoadingEyecatch] = useState<boolean>(true);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -185,6 +204,11 @@ export default function YoutubeUploadModal({
       }
     }
 
+    const parsedEdStart =
+      isAllMode && edStartSecInput.trim() !== '' && Number.isFinite(Number(edStartSecInput))
+        ? Math.max(0, Number(edStartSecInput))
+        : null;
+
     setIsSubmitting(true);
     try {
       const ok = await onSubmit({
@@ -194,6 +218,7 @@ export default function YoutubeUploadModal({
         channelName: ch.name,
         videoFilename: job.outputFile,
         videoFormat: job.format,
+        videoMode: job.mode,
         title: title.trim().slice(0, 100) || job.title.slice(0, 100),
         description,
         tags,
@@ -202,8 +227,12 @@ export default function YoutubeUploadModal({
         publishAt: publishAtIso,
         madeForKids,
         useEyecatchThumbnail: Boolean(eyecatch && useEyecatchThumbnail),
-        bgmFilename: selectedBgmFilename || null,
+        bgmFilename: isEndingOnly ? null : selectedBgmFilename || null,
         bgmVolume,
+        edBgmFilename: isEndingOnly || isAllMode ? selectedEdBgmFilename || null : null,
+        edBgmVolume,
+        edStartSec: isAllMode ? parsedEdStart : null,
+        bgmFadeOutSec: 2.0,
       });
       if (ok) onClose();
     } finally {
@@ -440,20 +469,19 @@ export default function YoutubeUploadModal({
                 </div>
               </div>
 
-              {/* BGM Selection (muxed losslessly on NAS before upload) */}
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+              {/* BGM Selection (Main loop + ED one-shot, 2s fade-out each) */}
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="yt-bgm-select"
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700"
-                  >
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
                     <Music className="w-3.5 h-3.5 text-teal-700" />
-                    <span>BGM（NAS `adv-bgm` フォルダから無劣化合成）</span>
-                  </label>
+                    <span>
+                      BGM（NAS `adv-bgm` から無劣化合成 · 各曲終わり2秒フェードアウト）
+                    </span>
+                  </span>
                   <button
                     type="button"
                     onClick={onRefreshBgmTracks}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:underline cursor-pointer shrink-0"
                   >
                     <RefreshCw className="w-3 h-3" />
                     <span>曲リスト更新</span>
@@ -469,51 +497,139 @@ export default function YoutubeUploadModal({
                     曲が見つかりません。NAS の <code className="font-mono bg-slate-200/70 px-1 rounded">adv-bgm</code> フォルダに MP3 / WAV / M4A を置くと自動でここに並びます（最大1分ほどで反映）。
                   </p>
                 ) : (
-                  <>
-                    <select
-                      id="yt-bgm-select"
-                      value={selectedBgmFilename}
-                      onChange={(e) => setSelectedBgmFilename(e.target.value)}
-                      className="w-full px-3 py-2 text-xs sm:text-sm font-medium bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
-                    >
-                      <option value="">なし（無音のままアップロード）</option>
-                      {bgmTracks.map((track) => {
-                        const dur = formatTrackDuration(track.durationSec);
-                        return (
-                          <option key={track.filename} value={track.filename}>
-                            {track.label}
-                            {dur ? ` (${dur})` : ''}
-                          </option>
-                        );
-                      })}
-                    </select>
+                  <div className="space-y-3">
+                    {/* 本編 BGM（ループ再生）: cinema / all で表示 */}
+                    {!isEndingOnly && (
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="yt-bgm-select"
+                          className="block text-[11px] font-semibold text-slate-700"
+                        >
+                          {isAllMode
+                            ? '本編 BGM（ループ再生 · ED開始に合わせて2秒フェードアウト）'
+                            : '本編 BGM（ループ再生 · 終了2秒フェードアウト）'}
+                        </label>
+                        <select
+                          id="yt-bgm-select"
+                          value={selectedBgmFilename}
+                          onChange={(e) => setSelectedBgmFilename(e.target.value)}
+                          className="w-full px-3 py-2 text-xs sm:text-sm font-medium bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
+                        >
+                          <option value="">なし</option>
+                          {bgmTracks.map((track) => {
+                            const dur = formatTrackDuration(track.durationSec);
+                            return (
+                              <option key={track.filename} value={track.filename}>
+                                {track.label}
+                                {dur ? ` (${dur})` : ''}
+                              </option>
+                            );
+                          })}
+                        </select>
 
-                    {selectedBgmFilename && (
-                      <div className="space-y-1 pt-0.5">
-                        <div className="flex items-center justify-between text-[11px] text-slate-600">
-                          <span className="inline-flex items-center gap-1 font-semibold">
-                            <Volume2 className="w-3.5 h-3.5 text-teal-700" />
-                            <span>BGM 音量</span>
-                          </span>
-                          <span className="font-mono font-bold text-slate-800 tabular-nums">
-                            {bgmVolume}%
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={10}
-                          max={100}
-                          step={5}
-                          value={bgmVolume}
-                          onChange={(e) => setBgmVolume(Number(e.target.value))}
-                          className="w-full accent-teal-700 cursor-pointer"
-                        />
-                        <p className="text-[10px] text-slate-500">
-                          ※動画尺に合わせて自動ループ＋冒頭フェードイン＆終了3秒フェードアウトで映像無劣化合成されます
-                        </p>
+                        {selectedBgmFilename && (
+                          <div className="space-y-1 pt-0.5">
+                            <div className="flex items-center justify-between text-[11px] text-slate-600">
+                              <span className="inline-flex items-center gap-1 font-semibold">
+                                <Volume2 className="w-3.5 h-3.5 text-teal-700" />
+                                <span>本編 BGM 音量</span>
+                              </span>
+                              <span className="font-mono font-bold text-slate-800 tabular-nums">
+                                {bgmVolume}%
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={10}
+                              max={100}
+                              step={5}
+                              value={bgmVolume}
+                              onChange={(e) => setBgmVolume(Number(e.target.value))}
+                              className="w-full accent-teal-700 cursor-pointer"
+                            />
+                          </div>
+                        )}
                       </div>
                     )}
-                  </>
+
+                    {/* ED BGM（一発再生）: ending / all で表示 */}
+                    {(isEndingOnly || isAllMode) && (
+                      <div
+                        className={`space-y-1.5 ${
+                          isAllMode ? 'pt-2.5 border-t border-slate-200' : ''
+                        }`}
+                      >
+                        <label
+                          htmlFor="yt-ed-bgm-select"
+                          className="block text-[11px] font-semibold text-slate-700"
+                        >
+                          ED BGM（一発再生・ループなし · 曲の終わり2秒フェードアウト）
+                        </label>
+                        <select
+                          id="yt-ed-bgm-select"
+                          value={selectedEdBgmFilename}
+                          onChange={(e) => setSelectedEdBgmFilename(e.target.value)}
+                          className="w-full px-3 py-2 text-xs sm:text-sm font-medium bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
+                        >
+                          <option value="">なし</option>
+                          {bgmTracks.map((track) => {
+                            const dur = formatTrackDuration(track.durationSec);
+                            return (
+                              <option key={track.filename} value={track.filename}>
+                                {track.label}
+                                {dur ? ` (${dur})` : ''}
+                              </option>
+                            );
+                          })}
+                        </select>
+
+                        {selectedEdBgmFilename && (
+                          <div className="space-y-1 pt-0.5">
+                            <div className="flex items-center justify-between text-[11px] text-slate-600">
+                              <span className="inline-flex items-center gap-1 font-semibold">
+                                <Volume2 className="w-3.5 h-3.5 text-indigo-700" />
+                                <span>ED BGM 音量</span>
+                              </span>
+                              <span className="font-mono font-bold text-slate-800 tabular-nums">
+                                {edBgmVolume}%
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={10}
+                              max={100}
+                              step={5}
+                              value={edBgmVolume}
+                              onChange={(e) => setEdBgmVolume(Number(e.target.value))}
+                              className="w-full accent-indigo-700 cursor-pointer"
+                            />
+                          </div>
+                        )}
+
+                        {isAllMode && selectedEdBgmFilename && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-slate-600">
+                            <label htmlFor="yt-ed-start" className="font-semibold whitespace-nowrap">
+                              ED 開始時刻（秒）:
+                            </label>
+                            <input
+                              id="yt-ed-start"
+                              type="number"
+                              min={0}
+                              step={0.1}
+                              value={edStartSecInput}
+                              onChange={(e) => setEdStartSecInput(e.target.value)}
+                              className="w-24 px-2 py-1 text-xs font-mono font-semibold bg-white border border-slate-300 rounded-md text-slate-900 tabular-nums"
+                            />
+                            <span className="text-[10px] text-slate-500">
+                              {autoEdStartSec !== null
+                                ? `自動計算: ${autoEdStartSec}秒（ED ${job.duration}秒分を逆算・Endカード2秒間で本編FO）`
+                                : `空欄時は動画末尾から ${job.duration}秒前を自動使用`}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
 
