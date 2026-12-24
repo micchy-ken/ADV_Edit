@@ -89,6 +89,48 @@ function formatDateTime(iso: string | null | undefined): string {
   }
 }
 
+function normalizeHatenaId(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  // e.g. "id:towaz" or "@towaz"
+  const withoutPrefix = trimmed.replace(/^(?:id:|@)/i, '').trim();
+  // e.g. "https://blog.hatena.ne.jp/towaz/..." or "https://profile.hatena.ne.jp/towaz/"
+  const hatenaUrlMatch = withoutPrefix.match(
+    /^https?:\/\/(?:blog|profile)\.hatena\.ne\.jp\/([^/?#]+)/i
+  );
+  if (hatenaUrlMatch) return hatenaUrlMatch[1];
+  return withoutPrefix.replace(/^\/+|\/+$/g, '');
+}
+
+function normalizeHatenaBlogId(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  // e.g. "https://blog.hatena.ne.jp/towaz/towaz.hatenablog.com/atom"
+  const atomMatch = trimmed.match(/^https?:\/\/blog\.hatena\.ne\.jp\/[^/?#]+\/([^/?#]+)/i);
+  if (atomMatch) return atomMatch[1];
+  // e.g. "https://towaz.hatenablog.com/" or "towaz.hatenablog.com/entry/..."
+  const withoutScheme = trimmed.replace(/^https?:\/\//i, '');
+  const hostOnly = withoutScheme.split(/[/?#]/)[0] || '';
+  return hostOnly.trim();
+}
+
+function normalizeHatenaEndpointUrl(raw: string, hatenaId: string, blogId: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  // Guard against broken double-scheme URLs like "https://blog.hatena.ne.jp/id/https://..."
+  if (/https?:\/\/.+https?:\/\//i.test(trimmed)) {
+    return hatenaId && blogId
+      ? `https://blog.hatena.ne.jp/${hatenaId}/${blogId}/atom/entry`
+      : '';
+  }
+  const withoutTrailingSlash = trimmed.replace(/\/+$/, '');
+  // Hatena Blog settings page displays Root Endpoint ending with "/atom"
+  if (/\/atom$/i.test(withoutTrailingSlash)) {
+    return `${withoutTrailingSlash}/entry`;
+  }
+  return withoutTrailingSlash;
+}
+
 const CONTENT_MODE_LABELS: Record<BlogContentMode, string> = {
   'html-wysiwyg': '見たままモード（改行をHTML整形）',
   plain: 'はてな記法 / Markdown（プレーン）',
@@ -258,11 +300,15 @@ export default function TemplateManagerView({
   };
 
   const openEditBlog = (target: BlogTarget) => {
+    const cleanHatenaId = normalizeHatenaId(target.hatenaId);
+    const cleanBlogId = normalizeHatenaBlogId(target.blogId);
+    const defaultEndpoint = `https://blog.hatena.ne.jp/${cleanHatenaId}/${cleanBlogId}/atom/entry`;
+    const cleanEndpoint = normalizeHatenaEndpointUrl(target.endpointUrl, cleanHatenaId, cleanBlogId);
     setEditingBlogId(target.id);
     setBlogName(target.name);
-    setBlogHatenaId(target.hatenaId);
-    setBlogDomainId(target.blogId);
-    setBlogEndpointUrl(target.endpointUrl);
+    setBlogHatenaId(cleanHatenaId);
+    setBlogDomainId(cleanBlogId);
+    setBlogEndpointUrl(cleanEndpoint === defaultEndpoint ? '' : cleanEndpoint);
     setBlogContentMode(target.contentMode);
     setBlogHeaderId(target.defaultHeaderId || '');
     setBlogFooterId(target.defaultFooterId || '');
@@ -280,10 +326,33 @@ export default function TemplateManagerView({
     setShowApiKey(false);
   };
 
+  const normalizedHatenaIdPreview = normalizeHatenaId(blogHatenaId);
+  const normalizedBlogIdPreview = normalizeHatenaBlogId(blogDomainId);
+  const normalizedEndpointPreview =
+    normalizeHatenaEndpointUrl(
+      blogEndpointUrl,
+      normalizedHatenaIdPreview,
+      normalizedBlogIdPreview
+    ) ||
+    (normalizedHatenaIdPreview && normalizedBlogIdPreview
+      ? `https://blog.hatena.ne.jp/${normalizedHatenaIdPreview}/${normalizedBlogIdPreview}/atom/entry`
+      : '');
+
   const handleSubmitBlog = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!blogName.trim() || !blogHatenaId.trim() || !blogDomainId.trim() || isSavingBlog) return;
+    const cleanHatenaId = normalizeHatenaId(blogHatenaId);
+    const cleanBlogId = normalizeHatenaBlogId(blogDomainId);
+    const cleanEndpointUrl = normalizeHatenaEndpointUrl(
+      blogEndpointUrl,
+      cleanHatenaId,
+      cleanBlogId
+    );
+    if (!blogName.trim() || !cleanHatenaId || !cleanBlogId || isSavingBlog) return;
     if (editingBlogId === 'new' && !blogApiKey.trim()) return;
+
+    setBlogHatenaId(cleanHatenaId);
+    setBlogDomainId(cleanBlogId);
+    setBlogEndpointUrl(cleanEndpointUrl);
 
     setIsSavingBlog(true);
     const parsedOrder = Number(blogSortOrder);
@@ -293,9 +362,9 @@ export default function TemplateManagerView({
         id: editingBlogId === 'new' ? null : editingBlogId,
         name: blogName.trim(),
         provider: 'hatena',
-        hatenaId: blogHatenaId.trim(),
-        blogId: blogDomainId.trim(),
-        endpointUrl: blogEndpointUrl.trim(),
+        hatenaId: cleanHatenaId,
+        blogId: cleanBlogId,
+        endpointUrl: cleanEndpointUrl,
         contentMode: blogContentMode,
         defaultHeaderId: blogHeaderId || null,
         defaultFooterId: blogFooterId || null,
@@ -780,6 +849,10 @@ export default function TemplateManagerView({
                     required
                     value={blogHatenaId}
                     onChange={(e) => setBlogHatenaId(e.target.value)}
+                    onBlur={() => {
+                      const clean = normalizeHatenaId(blogHatenaId);
+                      if (clean !== blogHatenaId) setBlogHatenaId(clean);
+                    }}
                     placeholder="例: micchy-kensuke"
                     className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
                   />
@@ -795,9 +868,28 @@ export default function TemplateManagerView({
                     required
                     value={blogDomainId}
                     onChange={(e) => setBlogDomainId(e.target.value)}
+                    onBlur={() => {
+                      const clean = normalizeHatenaBlogId(blogDomainId);
+                      if (clean !== blogDomainId) {
+                        setBlogDomainId(clean);
+                        if (/https?:\/\/.+https?:\/\//i.test(blogEndpointUrl)) {
+                          setBlogEndpointUrl('');
+                        }
+                      }
+                    }}
                     placeholder="例: micchy-kensuke.hatenablog.com"
                     className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
                   />
+                  {blogDomainId.trim() !== '' &&
+                    normalizedBlogIdPreview !== blogDomainId.trim() && (
+                      <p className="text-[11px] text-teal-700">
+                        URL形式を検出しました →{' '}
+                        <code className="font-mono font-semibold bg-teal-50 px-1 py-0.5 rounded">
+                          {normalizedBlogIdPreview}
+                        </code>{' '}
+                        に自動整形されます
+                      </p>
+                    )}
                 </div>
               </div>
 
@@ -934,13 +1026,27 @@ export default function TemplateManagerView({
                   type="url"
                   value={blogEndpointUrl}
                   onChange={(e) => setBlogEndpointUrl(e.target.value)}
+                  onBlur={() => {
+                    const clean = normalizeHatenaEndpointUrl(
+                      blogEndpointUrl,
+                      normalizedHatenaIdPreview,
+                      normalizedBlogIdPreview
+                    );
+                    if (clean !== blogEndpointUrl) setBlogEndpointUrl(clean);
+                  }}
                   placeholder={
-                    blogHatenaId && blogDomainId
-                      ? `https://blog.hatena.ne.jp/${blogHatenaId}/${blogDomainId}/atom/entry`
+                    normalizedHatenaIdPreview && normalizedBlogIdPreview
+                      ? `https://blog.hatena.ne.jp/${normalizedHatenaIdPreview}/${normalizedBlogIdPreview}/atom/entry`
                       : 'https://blog.hatena.ne.jp/{はてなID}/{ブログID}/atom/entry'
                   }
                   className="w-full px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-300 rounded-lg text-slate-800 focus:bg-white focus:border-teal-700"
                 />
+                {normalizedEndpointPreview && (
+                  <p className="text-[11px] text-slate-500 break-all">
+                    送信先:{' '}
+                    <code className="font-mono text-slate-700">{normalizedEndpointPreview}</code>
+                  </p>
+                )}
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-1">
