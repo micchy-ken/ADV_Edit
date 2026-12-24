@@ -4,12 +4,19 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { RecordJob } from '../types';
+import {
+  EnqueueYoutubeUploadInput,
+  RecordJob,
+  YoutubeChannel,
+  YoutubeUploadJob,
+} from '../types';
+import YoutubeUploadModal from './YoutubeUploadModal';
 import {
   AlertCircle,
   Bell,
   CheckCircle2,
   Clock,
+  ExternalLink,
   FileVideo,
   FolderOpen,
   ListVideo,
@@ -21,6 +28,7 @@ import {
   Timer,
   Trash2,
   XCircle,
+  Youtube,
 } from 'lucide-react';
 
 interface RecordQueueViewProps {
@@ -28,12 +36,19 @@ interface RecordQueueViewProps {
   isTableAvailable: boolean;
   isLoading: boolean;
   errorMessage: string | null;
+  youtubeChannels: YoutubeChannel[];
+  youtubeUploadJobs: YoutubeUploadJob[];
+  isYoutubeTableAvailable: boolean;
   notificationPermission: NotificationPermission | 'unsupported';
   onRequestNotification: () => void;
   onRefresh: () => void;
   onCancelJob: (jobId: string) => void;
   onDeleteJob: (jobId: string) => void;
   onRetryJob: (job: RecordJob) => void;
+  onUploadToYoutube: (input: EnqueueYoutubeUploadInput) => Promise<boolean>;
+  onCancelYoutubeJob: (jobId: string) => Promise<boolean>;
+  onDeleteYoutubeJob: (jobId: string) => Promise<boolean>;
+  onOpenYoutubeSettings: () => void;
   onOpenDocument: (documentId: string) => void;
 }
 
@@ -85,15 +100,40 @@ export default function RecordQueueView({
   isTableAvailable,
   isLoading,
   errorMessage,
+  youtubeChannels,
+  youtubeUploadJobs,
+  isYoutubeTableAvailable,
   notificationPermission,
   onRequestNotification,
   onRefresh,
   onCancelJob,
   onDeleteJob,
   onRetryJob,
+  onUploadToYoutube,
+  onCancelYoutubeJob,
+  onDeleteYoutubeJob,
+  onOpenYoutubeSettings,
   onOpenDocument,
 }: RecordQueueViewProps) {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [youtubeModalJob, setYoutubeModalJob] = useState<RecordJob | null>(null);
+
+  const youtubeJobsByRecordId = useMemo(() => {
+    const map = new Map<string, YoutubeUploadJob[]>();
+    for (const uj of youtubeUploadJobs) {
+      if (!uj.recordJobId) continue;
+      const list = map.get(uj.recordJobId) || [];
+      list.push(uj);
+      map.set(uj.recordJobId, list);
+    }
+    return map;
+  }, [youtubeUploadJobs]);
+
+  const activeYoutubeCount = useMemo(
+    () =>
+      youtubeUploadJobs.filter((j) => j.status === 'queued' || j.status === 'uploading').length,
+    [youtubeUploadJobs]
+  );
 
   const recordingJobs = useMemo(
     () =>
@@ -181,11 +221,21 @@ export default function RecordQueueView({
           </div>
           <p className="text-xs text-slate-500 tabular-nums">
             実行中 {recordingJobs.length} 件 · 録画待ち {queuedJobs.length} 件 · 完了 {doneCount} 件
-            {(recordingJobs.length > 0 || queuedJobs.length > 0) && ' · 10秒ごとに自動更新'}
+            {activeYoutubeCount > 0 && ` · YouTube送信中/待ち ${activeYoutubeCount} 件`}
+            {(recordingJobs.length > 0 || queuedJobs.length > 0 || activeYoutubeCount > 0) &&
+              ' · 10秒ごとに自動更新'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenYoutubeSettings}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Youtube className="w-4 h-4 text-red-600" />
+            <span>YouTube連携設定</span>
+          </button>
           {notificationPermission === 'default' && (
             <button
               type="button"
@@ -354,6 +404,7 @@ export default function RecordQueueView({
             {historyJobs.map((job) => {
               const isDone = job.status === 'done';
               const isFailed = job.status === 'failed';
+              const ytJobs = youtubeJobsByRecordId.get(job.id) || [];
 
               return (
                 <div
@@ -402,6 +453,95 @@ export default function RecordQueueView({
                     {isFailed && job.errorMessage && (
                       <p className="text-xs text-red-700 break-words">{job.errorMessage}</p>
                     )}
+
+                    {/* YouTube upload statuses for this recording */}
+                    {ytJobs.length > 0 && (
+                      <div className="space-y-1 pt-1">
+                        {ytJobs.map((uj) => (
+                          <div
+                            key={uj.id}
+                            className="flex flex-wrap items-center gap-2 text-[11px] bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5"
+                          >
+                            <Youtube className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                            <span className="font-semibold text-slate-800">{uj.channelName}</span>
+                            {uj.status === 'uploading' ? (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 font-bold bg-sky-600 text-white rounded">
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                                <span>アップロード中</span>
+                              </span>
+                            ) : uj.status === 'queued' ? (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 font-bold bg-amber-50 text-amber-800 border border-amber-200 rounded">
+                                <Clock className="w-3 h-3" />
+                                <span>アップロード待ち</span>
+                              </span>
+                            ) : uj.status === 'done' ? (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded">
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>
+                                  {uj.publishAt
+                                    ? `予約公開 (${formatDateTime(uj.publishAt)})`
+                                    : uj.visibility === 'public'
+                                      ? '公開済み'
+                                      : uj.visibility === 'unlisted'
+                                        ? '限定公開'
+                                        : '非公開投稿'}
+                                </span>
+                              </span>
+                            ) : uj.status === 'failed' ? (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 font-bold bg-red-50 text-red-700 border border-red-200 rounded">
+                                <AlertCircle className="w-3 h-3" />
+                                <span>YouTube失敗</span>
+                              </span>
+                            ) : (
+                              <span className="px-1.5 py-0.5 font-semibold bg-slate-100 text-slate-500 rounded">
+                                取消
+                              </span>
+                            )}
+
+                            {uj.thumbnailApplied && (
+                              <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-teal-50 text-teal-800 border border-teal-200 rounded">
+                                サムネ済
+                              </span>
+                            )}
+
+                            {uj.youtubeUrl && (
+                              <a
+                                href={uj.youtubeUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-0.5 font-semibold text-red-700 hover:underline"
+                              >
+                                <span>YouTubeで開く</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+
+                            {uj.status === 'failed' && uj.errorMessage && (
+                              <span className="text-red-700 break-all">{uj.errorMessage}</span>
+                            )}
+
+                            {uj.status === 'queued' ? (
+                              <button
+                                type="button"
+                                onClick={() => void onCancelYoutubeJob(uj.id)}
+                                className="ml-auto text-red-700 hover:underline font-semibold cursor-pointer"
+                              >
+                                取消
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => void onDeleteYoutubeJob(uj.id)}
+                                title="YouTube履歴を削除"
+                                className="ml-auto text-slate-400 hover:text-red-700 cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   {/* Elapsed Time + Video Duration + Actions */}
@@ -433,6 +573,17 @@ export default function RecordQueueView({
                     </div>
 
                     <div className="inline-flex items-center gap-1.5">
+                      {isDone && job.outputFile && (
+                        <button
+                          type="button"
+                          onClick={() => setYoutubeModalJob(job)}
+                          title="この録画ファイルを YouTube へアップロード"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <Youtube className="w-3.5 h-3.5" />
+                          <span>YouTube投稿</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => onRetryJob(job)}
@@ -467,6 +618,16 @@ export default function RecordQueueView({
           </div>
         )}
       </section>
+      {youtubeModalJob && (
+        <YoutubeUploadModal
+          job={youtubeModalJob}
+          channels={youtubeChannels}
+          isYoutubeTableAvailable={isYoutubeTableAvailable}
+          onClose={() => setYoutubeModalJob(null)}
+          onOpenYoutubeSettings={onOpenYoutubeSettings}
+          onSubmit={onUploadToYoutube}
+        />
+      )}
     </main>
   );
 }

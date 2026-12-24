@@ -12,6 +12,7 @@ import {
   DocumentEyecatchRecord,
   DocumentRecord,
   EditorDraft,
+  EnqueueYoutubeUploadInput,
   PublishJob,
   PublishJobRecord,
   PublishJobStatus,
@@ -25,10 +26,17 @@ import {
   RecordResolution,
   RecordStatus,
   SaveBlogTargetInput,
+  SaveYoutubeChannelInput,
   ScenarioConfig,
   ScriptTemplate,
   ScriptTemplateKind,
   ScriptTemplateRecord,
+  YoutubeChannel,
+  YoutubeChannelRecord,
+  YoutubeUploadJob,
+  YoutubeUploadJobRecord,
+  YoutubeUploadJobStatus,
+  YoutubeVisibility,
 } from '../types';
 import { parseBlogContent } from '../utils/parser';
 
@@ -344,6 +352,84 @@ function mapBlogTargetRow(row: BlogTargetRecord): BlogTarget {
     sortOrder: Number.isFinite(sortNum) ? Math.round(sortNum) : 0,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  };
+}
+
+function normalizeYoutubeVisibility(value: unknown): YoutubeVisibility {
+  if (value === 'public' || value === 'unlisted') return value;
+  return 'private';
+}
+
+function normalizeYoutubeUploadStatus(value: unknown): YoutubeUploadJobStatus {
+  if (
+    value === 'queued' ||
+    value === 'uploading' ||
+    value === 'done' ||
+    value === 'failed' ||
+    value === 'canceled'
+  ) {
+    return value;
+  }
+  return 'queued';
+}
+
+function mapYoutubeChannelRow(row: YoutubeChannelRecord): YoutubeChannel {
+  return {
+    id: row.id,
+    name: typeof row.name === 'string' && row.name.trim() ? row.name : 'YouTubeチャンネル',
+    defaultDescription: typeof row.default_description === 'string' ? row.default_description : '',
+    defaultTags: typeof row.default_tags === 'string' ? row.default_tags : '',
+    defaultCategoryId:
+      typeof row.default_category_id === 'string' && row.default_category_id.trim()
+        ? row.default_category_id.trim()
+        : '24',
+    defaultVisibility: normalizeYoutubeVisibility(row.default_visibility),
+    defaultMadeForKids: Boolean(row.default_made_for_kids),
+    hasCredentials: Boolean(row.has_credentials),
+    sortOrder: typeof row.sort_order === 'number' && Number.isFinite(row.sort_order) ? row.sort_order : 0,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapYoutubeUploadJobRow(row: YoutubeUploadJobRecord): YoutubeUploadJob {
+  return {
+    id: row.id,
+    recordJobId:
+      typeof row.record_job_id === 'string' && row.record_job_id.trim() ? row.record_job_id : null,
+    documentId: row.document_id,
+    youtubeChannelId: row.youtube_channel_id,
+    channelName:
+      typeof row.channel_name === 'string' && row.channel_name.trim()
+        ? row.channel_name
+        : 'YouTube',
+    videoFilename: typeof row.video_filename === 'string' ? row.video_filename : '',
+    videoFormat: normalizeRecordFormat(row.video_format),
+    title: typeof row.title === 'string' && row.title.trim() ? row.title : '無題',
+    description: typeof row.description === 'string' ? row.description : '',
+    tags: typeof row.tags === 'string' ? row.tags : '',
+    categoryId:
+      typeof row.category_id === 'string' && row.category_id.trim() ? row.category_id.trim() : '24',
+    visibility: normalizeYoutubeVisibility(row.visibility),
+    publishAt:
+      typeof row.publish_at === 'string' && row.publish_at.trim() ? row.publish_at : null,
+    madeForKids: Boolean(row.made_for_kids),
+    useEyecatchThumbnail: row.use_eyecatch_thumbnail !== false,
+    status: normalizeYoutubeUploadStatus(row.status),
+    youtubeVideoId:
+      typeof row.youtube_video_id === 'string' && row.youtube_video_id.trim()
+        ? row.youtube_video_id
+        : null,
+    youtubeUrl:
+      typeof row.youtube_url === 'string' && row.youtube_url.trim() ? row.youtube_url : null,
+    thumbnailApplied: Boolean(row.thumbnail_applied),
+    errorMessage:
+      typeof row.error_message === 'string' && row.error_message.trim() ? row.error_message : null,
+    createdAt: row.created_at,
+    startedAt:
+      typeof row.started_at === 'string' && row.started_at.trim() ? row.started_at : null,
+    finishedAt:
+      typeof row.finished_at === 'string' && row.finished_at.trim() ? row.finished_at : null,
   };
 }
 
@@ -1171,6 +1257,135 @@ class PostgrestDraftRepository {
   async deleteDocumentEyecatch(documentId: string): Promise<void> {
     const encodedId = assertValidDocumentId(documentId);
     await postgrestFetch(`/document_eyecatches?document_id=eq.${encodedId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async listYoutubeChannels(
+    accessKeyOverride?: string
+  ): Promise<{ available: boolean; channels: YoutubeChannel[] }> {
+    try {
+      const res = await postgrestFetch(
+        '/youtube_channels_public?select=*&order=sort_order.asc,updated_at.desc',
+        { method: 'GET', accessKeyOverride }
+      );
+      const rows = (await res.json()) as YoutubeChannelRecord[];
+      if (!Array.isArray(rows)) return { available: true, channels: [] };
+      return { available: true, channels: rows.map(mapYoutubeChannelRow) };
+    } catch (err: unknown) {
+      if (err instanceof ApiRequestError && err.status === 404) {
+        return { available: false, channels: [] };
+      }
+      throw err;
+    }
+  }
+
+  async saveYoutubeChannel(input: SaveYoutubeChannelInput): Promise<YoutubeChannel> {
+    const res = await postgrestFetch('/rpc/save_youtube_channel', {
+      method: 'POST',
+      body: {
+        p_id: input.id || null,
+        p_name: input.name.trim(),
+        p_default_description: input.defaultDescription,
+        p_default_tags: input.defaultTags.trim(),
+        p_default_category_id: input.defaultCategoryId.trim() || '24',
+        p_default_visibility: input.defaultVisibility,
+        p_default_made_for_kids: Boolean(input.defaultMadeForKids),
+        p_client_id: input.clientId && input.clientId.trim() ? input.clientId.trim() : null,
+        p_client_secret:
+          input.clientSecret && input.clientSecret.trim() ? input.clientSecret.trim() : null,
+        p_refresh_token:
+          input.refreshToken && input.refreshToken.trim() ? input.refreshToken.trim() : null,
+        p_sort_order: Number.isFinite(input.sortOrder) ? Math.round(input.sortOrder) : 0,
+      },
+    });
+    const data = (await res.json()) as YoutubeChannelRecord | YoutubeChannelRecord[];
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || !row.id) {
+      throw new ApiRequestError(500, 'YouTube チャンネルの保存レスポンスが空でした。');
+    }
+    return mapYoutubeChannelRow(row);
+  }
+
+  async deleteYoutubeChannel(id: string): Promise<void> {
+    assertValidDocumentId(id);
+    await postgrestFetch('/rpc/delete_youtube_channel', {
+      method: 'POST',
+      body: { p_id: id.trim() },
+    });
+  }
+
+  async listYoutubeUploadJobs(
+    limit = 100,
+    accessKeyOverride?: string
+  ): Promise<{ available: boolean; jobs: YoutubeUploadJob[] }> {
+    try {
+      const safeLimit = Math.max(1, Math.min(300, limit));
+      const res = await postgrestFetch(
+        `/youtube_upload_jobs?select=*&order=created_at.desc&limit=${safeLimit}`,
+        { method: 'GET', accessKeyOverride }
+      );
+      const rows = (await res.json()) as YoutubeUploadJobRecord[];
+      if (!Array.isArray(rows)) return { available: true, jobs: [] };
+      return { available: true, jobs: rows.map(mapYoutubeUploadJobRow) };
+    } catch (err: unknown) {
+      if (err instanceof ApiRequestError && err.status === 404) {
+        return { available: false, jobs: [] };
+      }
+      throw err;
+    }
+  }
+
+  async enqueueYoutubeUploadJob(input: EnqueueYoutubeUploadInput): Promise<YoutubeUploadJob> {
+    assertValidDocumentId(input.documentId);
+    assertValidDocumentId(input.youtubeChannelId);
+    if (input.recordJobId) {
+      assertValidDocumentId(input.recordJobId);
+    }
+
+    const res = await postgrestFetch('/youtube_upload_jobs', {
+      method: 'POST',
+      extraHeaders: { Prefer: 'return=representation' },
+      body: {
+        record_job_id: input.recordJobId || null,
+        document_id: input.documentId.trim(),
+        youtube_channel_id: input.youtubeChannelId.trim(),
+        channel_name: input.channelName.trim() || 'YouTube',
+        video_filename: input.videoFilename.trim(),
+        video_format: input.videoFormat,
+        title: input.title.trim().slice(0, 100) || '無題',
+        description: input.description,
+        tags: input.tags.trim(),
+        category_id: input.categoryId.trim() || '24',
+        visibility: input.visibility,
+        publish_at: input.publishAt || null,
+        made_for_kids: Boolean(input.madeForKids),
+        use_eyecatch_thumbnail: Boolean(input.useEyecatchThumbnail),
+        status: 'queued',
+      },
+    });
+    const data = (await res.json()) as YoutubeUploadJobRecord | YoutubeUploadJobRecord[];
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || !row.id) {
+      throw new ApiRequestError(500, 'YouTube アップロードジョブの作成レスポンスが空でした。');
+    }
+    return mapYoutubeUploadJobRow(row);
+  }
+
+  async cancelYoutubeUploadJob(jobId: string): Promise<void> {
+    const encodedId = assertValidDocumentId(jobId);
+    await postgrestFetch(`/youtube_upload_jobs?id=eq.${encodedId}&status=eq.queued`, {
+      method: 'PATCH',
+      body: {
+        status: 'canceled',
+        finished_at: new Date().toISOString(),
+      },
+    });
+  }
+
+  async deleteYoutubeUploadJob(jobId: string): Promise<void> {
+    const encodedId = assertValidDocumentId(jobId);
+    await postgrestFetch(`/youtube_upload_jobs?id=eq.${encodedId}`, {
       method: 'DELETE',
     });
   }

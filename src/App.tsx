@@ -9,16 +9,20 @@ import {
   BlogTarget,
   BlogVisibility,
   EditorDraft,
+  EnqueueYoutubeUploadInput,
   PlayerPlaybackMode,
   PublishJob,
   RecordFormat,
   RecordJob,
   RecordQueueOptions,
   SaveBlogTargetInput,
+  SaveYoutubeChannelInput,
   SaveStatus,
   ScenarioConfig,
   ScriptTemplate,
   ScriptTemplateKind,
+  YoutubeChannel,
+  YoutubeUploadJob,
 } from './types';
 import {
   getPlayerTargetConfig,
@@ -89,7 +93,7 @@ interface RecordNotice {
   recordFile: string | null;
   recordError: string | null;
   qualitySummary?: string;
-  kind?: 'record' | 'publish';
+  kind?: 'record' | 'publish' | 'youtube';
   publishedUrl?: string | null;
   publishedLinkLabel?: string;
 }
@@ -167,6 +171,10 @@ export default function App() {
   const [blogTargetsAvailable, setBlogTargetsAvailable] = useState<boolean>(false);
   const [publishJobs, setPublishJobs] = useState<PublishJob[]>([]);
   const [publishJobsAvailable, setPublishJobsAvailable] = useState<boolean>(false);
+  const [youtubeChannels, setYoutubeChannels] = useState<YoutubeChannel[]>([]);
+  const [youtubeChannelsAvailable, setYoutubeChannelsAvailable] = useState<boolean>(false);
+  const [youtubeUploadJobs, setYoutubeUploadJobs] = useState<YoutubeUploadJob[]>([]);
+  const [youtubeJobsAvailable, setYoutubeJobsAvailable] = useState<boolean>(false);
   const [blogError, setBlogError] = useState<string | null>(null);
   const [isPollingRecordStatus, setIsPollingRecordStatus] = useState<boolean>(false);
   const [notificationPermission, setNotificationPermission] = useState<
@@ -187,6 +195,8 @@ export default function App() {
   recordJobsRef.current = recordJobs;
   const publishJobsRef = useRef<PublishJob[]>(publishJobs);
   publishJobsRef.current = publishJobs;
+  const youtubeUploadJobsRef = useRef<YoutubeUploadJob[]>(youtubeUploadJobs);
+  youtubeUploadJobsRef.current = youtubeUploadJobs;
 
   const activeDraft = useMemo(
     () => drafts.find((d) => d.id === activeDraftId) ?? null,
@@ -208,6 +218,11 @@ export default function App() {
         return Number.isFinite(schedMs) && schedMs <= Date.now() + 2 * 60 * 1000;
       }),
     [publishJobs]
+  );
+
+  const activeYoutubeUploadJobs = useMemo(
+    () => youtubeUploadJobs.filter((j) => j.status === 'queued' || j.status === 'uploading'),
+    [youtubeUploadJobs]
   );
 
   const activeRecordingDrafts = useMemo(
@@ -300,13 +315,20 @@ export default function App() {
     async (options?: { accessKeyOverride?: string; detectCompletions?: boolean }) => {
       setBlogError(null);
       try {
-        const [targetsRes, jobsRes] = await Promise.all([
+        const [targetsRes, jobsRes, ytChRes, ytJobsRes] = await Promise.all([
           draftRepository.listBlogTargets(options?.accessKeyOverride),
           draftRepository.listPublishJobs(100, options?.accessKeyOverride),
+          draftRepository.listYoutubeChannels(options?.accessKeyOverride),
+          draftRepository.listYoutubeUploadJobs(100, options?.accessKeyOverride),
         ]);
         setBlogTargetsAvailable(targetsRes.available);
         setBlogTargets(targetsRes.available ? targetsRes.targets : []);
         setPublishJobsAvailable(jobsRes.available);
+        setYoutubeChannelsAvailable(ytChRes.available);
+        setYoutubeChannels(ytChRes.available ? ytChRes.channels : []);
+        setYoutubeJobsAvailable(ytJobsRes.available);
+
+        const newlyFinished: RecordNotice[] = [];
 
         if (jobsRes.available && options?.detectCompletions && publishJobsRef.current.length > 0) {
           const targetById = new Map<string, BlogTarget>(
@@ -315,7 +337,6 @@ export default function App() {
           const prevById = new Map<string, PublishJob>(
             publishJobsRef.current.map((j) => [j.id, j] as const)
           );
-          const newlyFinished: RecordNotice[] = [];
           for (const nextJob of jobsRes.jobs) {
             const prevJob = prevById.get(nextJob.id);
             if (!prevJob) continue;
@@ -340,36 +361,74 @@ export default function App() {
               });
             }
           }
+        }
 
-          if (newlyFinished.length > 0) {
-            setRecordNotices((prev) => [...newlyFinished, ...prev].slice(0, 6));
-            if (
-              typeof window !== 'undefined' &&
-              'Notification' in window &&
-              Notification.permission === 'granted'
-            ) {
-              for (const notice of newlyFinished) {
-                try {
-                  const titleText =
-                    notice.status === 'done'
-                      ? `ブログ投稿完了: ${notice.title}`
-                      : `ブログ投稿失敗: ${notice.title}`;
-                  const bodyText =
-                    notice.status === 'done'
-                      ? [notice.qualitySummary, notice.publishedUrl]
-                          .filter(Boolean)
-                          .join('\n') || '投稿が完了しました。'
-                      : notice.recordError || '投稿中にエラーが発生しました。';
-                  new Notification(titleText, { body: bodyText });
-                } catch {
-                  // Ignore notification errors
-                }
+        if (
+          ytJobsRes.available &&
+          options?.detectCompletions &&
+          youtubeUploadJobsRef.current.length > 0
+        ) {
+          const prevYtById = new Map<string, YoutubeUploadJob>(
+            youtubeUploadJobsRef.current.map((j) => [j.id, j] as const)
+          );
+          for (const nextJob of ytJobsRes.jobs) {
+            const prevJob = prevYtById.get(nextJob.id);
+            if (!prevJob) continue;
+            const wasActive = prevJob.status === 'queued' || prevJob.status === 'uploading';
+            if (wasActive && (nextJob.status === 'done' || nextJob.status === 'failed')) {
+              const visLabel = nextJob.publishAt
+                ? '予約公開'
+                : nextJob.visibility === 'public'
+                  ? '公開'
+                  : nextJob.visibility === 'unlisted'
+                    ? '限定公開'
+                    : '非公開';
+              newlyFinished.push({
+                id: `yt-${nextJob.id}-${nextJob.finishedAt || Date.now()}`,
+                draftId: nextJob.documentId,
+                title: nextJob.title,
+                status: nextJob.status,
+                recordFile: null,
+                recordError: nextJob.errorMessage,
+                qualitySummary: `${nextJob.channelName}（${visLabel}${nextJob.thumbnailApplied ? '・サムネ済' : ''}）`,
+                kind: 'youtube',
+                publishedUrl: nextJob.youtubeUrl,
+                publishedLinkLabel: 'YouTubeで開く',
+              });
+            }
+          }
+        }
+
+        if (newlyFinished.length > 0) {
+          setRecordNotices((prev) => [...newlyFinished, ...prev].slice(0, 6));
+          if (
+            typeof window !== 'undefined' &&
+            'Notification' in window &&
+            Notification.permission === 'granted'
+          ) {
+            for (const notice of newlyFinished) {
+              try {
+                const prefix = notice.kind === 'youtube' ? 'YouTubeアップロード' : 'ブログ投稿';
+                const titleText =
+                  notice.status === 'done'
+                    ? `${prefix}完了: ${notice.title}`
+                    : `${prefix}失敗: ${notice.title}`;
+                const bodyText =
+                  notice.status === 'done'
+                    ? [notice.qualitySummary, notice.publishedUrl]
+                        .filter(Boolean)
+                        .join('\n') || '投稿が完了しました。'
+                    : notice.recordError || '投稿中にエラーが発生しました。';
+                new Notification(titleText, { body: bodyText });
+              } catch {
+                // Ignore notification errors
               }
             }
           }
         }
 
         setPublishJobs(jobsRes.available ? jobsRes.jobs : []);
+        setYoutubeUploadJobs(ytJobsRes.available ? ytJobsRes.jobs : []);
       } catch (err: unknown) {
         if (err instanceof UnauthorizedError) {
           if (options?.accessKeyOverride) throw err;
@@ -762,10 +821,17 @@ export default function App() {
     }
   }, [hasAccessKey, loadDocuments, loadRecordJobs, loadTemplates, loadBlogData]);
 
-  // Auto-poll blog publish jobs when any immediate/due job is pending or viewing templates/publish tab
+  // Auto-poll blog & YouTube jobs when any immediate/due job is pending or viewing templates/queue
   useEffect(() => {
     if (!hasAccessKey) return;
-    if (activeImmediatePublishJobs.length === 0 && view !== 'templates') return;
+    if (
+      activeImmediatePublishJobs.length === 0 &&
+      activeYoutubeUploadJobs.length === 0 &&
+      view !== 'templates' &&
+      view !== 'queue'
+    ) {
+      return;
+    }
 
     const intervalId = window.setInterval(() => {
       void loadBlogData({ detectCompletions: true });
@@ -782,7 +848,13 @@ export default function App() {
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [hasAccessKey, activeImmediatePublishJobs.length, view, loadBlogData]);
+  }, [
+    hasAccessKey,
+    activeImmediatePublishJobs.length,
+    activeYoutubeUploadJobs.length,
+    view,
+    loadBlogData,
+  ]);
 
   // Automatically poll PostgREST while any recording is queued/running or when viewing the queue
   useEffect(() => {
@@ -1378,6 +1450,118 @@ export default function App() {
     }
   };
 
+  const handleSaveYoutubeChannel = async (input: SaveYoutubeChannelInput): Promise<boolean> => {
+    setBlogError(null);
+    try {
+      const saved = await draftRepository.saveYoutubeChannel(input);
+      setYoutubeChannels((prev) => {
+        const exists = prev.some((c) => c.id === saved.id);
+        return exists ? prev.map((c) => (c.id === saved.id ? saved : c)) : [...prev, saved];
+      });
+      showSyncNotice(
+        'success',
+        input.id
+          ? `YouTubeチャンネル「${saved.name}」を更新しました`
+          : `YouTubeチャンネル「${saved.name}」を暗号化保存しました`
+      );
+      return true;
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        setBlogError(
+          err instanceof Error ? err.message : 'YouTubeチャンネルの保存に失敗しました。'
+        );
+      }
+      return false;
+    }
+  };
+
+  const handleDeleteYoutubeChannel = async (id: string): Promise<boolean> => {
+    setBlogError(null);
+    try {
+      await draftRepository.deleteYoutubeChannel(id);
+      setYoutubeChannels((prev) => prev.filter((c) => c.id !== id));
+      showSyncNotice('success', 'YouTubeチャンネルを削除しました');
+      return true;
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        setBlogError(
+          err instanceof Error ? err.message : 'YouTubeチャンネルの削除に失敗しました。'
+        );
+      }
+      return false;
+    }
+  };
+
+  const handleUploadToYoutube = async (input: EnqueueYoutubeUploadInput): Promise<boolean> => {
+    setBlogError(null);
+    try {
+      const created = await draftRepository.enqueueYoutubeUploadJob(input);
+      setYoutubeUploadJobs((prev) => [created, ...prev]);
+      showSyncNotice(
+        'success',
+        `「${created.title}」を ${created.channelName} へのアップロードキューに投入しました`
+      );
+      return true;
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        const msg =
+          err instanceof Error ? err.message : 'YouTubeアップロードの登録に失敗しました。';
+        setBlogError(msg);
+        showSyncNotice('error', msg);
+      }
+      return false;
+    }
+  };
+
+  const handleCancelYoutubeJob = async (jobId: string): Promise<boolean> => {
+    setBlogError(null);
+    try {
+      await draftRepository.cancelYoutubeUploadJob(jobId);
+      setYoutubeUploadJobs((prev) =>
+        prev.map((j) =>
+          j.id === jobId
+            ? { ...j, status: 'canceled', finishedAt: new Date().toISOString() }
+            : j
+        )
+      );
+      showSyncNotice('success', 'YouTubeアップロード予約を取り消しました');
+      return true;
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        setBlogError(
+          err instanceof Error ? err.message : 'YouTube予約の取消に失敗しました。'
+        );
+      }
+      return false;
+    }
+  };
+
+  const handleDeleteYoutubeJob = async (jobId: string): Promise<boolean> => {
+    setBlogError(null);
+    try {
+      await draftRepository.deleteYoutubeUploadJob(jobId);
+      setYoutubeUploadJobs((prev) => prev.filter((j) => j.id !== jobId));
+      return true;
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        setBlogError(
+          err instanceof Error ? err.message : 'YouTube履歴の削除に失敗しました。'
+        );
+      }
+      return false;
+    }
+  };
+
   const handleUpdateActiveDraft = (
     patch: Partial<Pick<EditorDraft, 'title' | 'assetId' | 'content'>>
   ) => {
@@ -1942,12 +2126,22 @@ export default function App() {
             isTableAvailable={recordJobsAvailable}
             isLoading={isLoadingRecordJobs}
             errorMessage={recordJobsError}
+            youtubeChannels={youtubeChannels}
+            youtubeUploadJobs={youtubeUploadJobs}
+            isYoutubeTableAvailable={youtubeChannelsAvailable && youtubeJobsAvailable}
             notificationPermission={notificationPermission}
             onRequestNotification={handleRequestDesktopNotification}
-            onRefresh={() => void loadRecordJobs()}
+            onRefresh={() => {
+              void loadRecordJobs();
+              void loadBlogData({ detectCompletions: true });
+            }}
             onCancelJob={handleCancelRecordJob}
             onDeleteJob={handleDeleteRecordJob}
             onRetryJob={handleRetryRecordJob}
+            onUploadToYoutube={handleUploadToYoutube}
+            onCancelYoutubeJob={handleCancelYoutubeJob}
+            onDeleteYoutubeJob={handleDeleteYoutubeJob}
+            onOpenYoutubeSettings={() => void handleSwitchToTemplates('youtube')}
             onOpenDocument={handleOpenDraft}
           />
         ) : view === 'templates' ? (
@@ -1960,6 +2154,8 @@ export default function App() {
             isBlogTableAvailable={blogTargetsAvailable}
             publishJobs={publishJobs}
             isPublishTableAvailable={publishJobsAvailable}
+            youtubeChannels={youtubeChannels}
+            isYoutubeTableAvailable={youtubeChannelsAvailable}
             blogErrorMessage={blogError}
             playerTarget={playerTarget}
             initialTab={templateInitialTab}
@@ -1972,6 +2168,8 @@ export default function App() {
             onDeleteTemplate={handleDeleteTemplate}
             onSaveBlogTarget={handleSaveBlogTarget}
             onDeleteBlogTarget={handleDeleteBlogTarget}
+            onSaveYoutubeChannel={handleSaveYoutubeChannel}
+            onDeleteYoutubeChannel={handleDeleteYoutubeChannel}
             onCancelPublishJob={handleCancelPublishJob}
             onDeletePublishJob={handleDeletePublishJob}
             onOpenDocument={handleOpenDraft}
@@ -2082,13 +2280,17 @@ export default function App() {
               )}
               <div className="min-w-0 flex-1 space-y-0.5">
                 <p className="text-xs font-bold">
-                  {notice.kind === 'publish'
+                  {notice.kind === 'youtube'
                     ? notice.status === 'done'
-                      ? 'ブログ投稿が完了しました'
-                      : 'ブログ投稿に失敗しました'
-                    : notice.status === 'done'
-                      ? '録画が完了しました'
-                      : '録画に失敗しました'}
+                      ? 'YouTube アップロードが完了しました'
+                      : 'YouTube アップロードに失敗しました'
+                    : notice.kind === 'publish'
+                      ? notice.status === 'done'
+                        ? 'ブログ投稿が完了しました'
+                        : 'ブログ投稿に失敗しました'
+                      : notice.status === 'done'
+                        ? '録画が完了しました'
+                        : '録画に失敗しました'}
                 </p>
                 <p className="text-xs font-medium truncate opacity-95">{notice.title}</p>
                 {notice.status === 'done' && notice.qualitySummary && (

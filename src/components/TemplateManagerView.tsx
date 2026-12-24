@@ -10,14 +10,18 @@ import {
   BlogVisibility,
   PublishJob,
   SaveBlogTargetInput,
+  SaveYoutubeChannelInput,
   ScriptTemplate,
   ScriptTemplateKind,
+  YoutubeChannel,
+  YoutubeVisibility,
 } from '../types';
 import {
   buildPlayerLaunchLinkTag,
   PlayerTargetConfig,
 } from '../services/githubScenarioSync';
 import { resolvePublishJobLink } from '../utils/blogLinks';
+import { YOUTUBE_CATEGORY_OPTIONS } from './YoutubeUploadModal';
 import {
   AlertCircle,
   CalendarClock,
@@ -39,9 +43,10 @@ import {
   Trash2,
   X,
   XCircle,
+  Youtube,
 } from 'lucide-react';
 
-export type TemplateManagerTab = 'header' | 'footer' | 'blogs' | 'publish-jobs';
+export type TemplateManagerTab = 'header' | 'footer' | 'blogs' | 'youtube' | 'publish-jobs';
 
 interface TemplateManagerViewProps {
   templates: ScriptTemplate[];
@@ -52,6 +57,8 @@ interface TemplateManagerViewProps {
   isBlogTableAvailable: boolean;
   publishJobs: PublishJob[];
   isPublishTableAvailable: boolean;
+  youtubeChannels: YoutubeChannel[];
+  isYoutubeTableAvailable: boolean;
   blogErrorMessage: string | null;
   playerTarget: PlayerTargetConfig;
   initialTab?: TemplateManagerTab;
@@ -69,6 +76,8 @@ interface TemplateManagerViewProps {
   onDeleteTemplate: (id: string) => Promise<boolean>;
   onSaveBlogTarget: (input: SaveBlogTargetInput) => Promise<boolean>;
   onDeleteBlogTarget: (id: string) => Promise<boolean>;
+  onSaveYoutubeChannel: (input: SaveYoutubeChannelInput) => Promise<boolean>;
+  onDeleteYoutubeChannel: (id: string) => Promise<boolean>;
   onCancelPublishJob: (jobId: string) => Promise<boolean>;
   onDeletePublishJob: (jobId: string) => Promise<boolean>;
   onOpenDocument: (documentId: string) => void;
@@ -147,6 +156,8 @@ export default function TemplateManagerView({
   isBlogTableAvailable,
   publishJobs,
   isPublishTableAvailable,
+  youtubeChannels,
+  isYoutubeTableAvailable,
   blogErrorMessage,
   playerTarget,
   initialTab = 'header',
@@ -156,6 +167,8 @@ export default function TemplateManagerView({
   onDeleteTemplate,
   onSaveBlogTarget,
   onDeleteBlogTarget,
+  onSaveYoutubeChannel,
+  onDeleteYoutubeChannel,
   onCancelPublishJob,
   onDeletePublishJob,
   onOpenDocument,
@@ -190,6 +203,22 @@ export default function TemplateManagerView({
   const [blogSortOrder, setBlogSortOrder] = useState('0');
   const [isSavingBlog, setIsSavingBlog] = useState(false);
   const [confirmDeleteBlogId, setConfirmDeleteBlogId] = useState<string | null>(null);
+
+  // YouTube Channel editor state
+  const [editingYtId, setEditingYtId] = useState<string | 'new' | null>(null);
+  const [ytName, setYtName] = useState('');
+  const [ytClientId, setYtClientId] = useState('');
+  const [ytClientSecret, setYtClientSecret] = useState('');
+  const [ytRefreshToken, setYtRefreshToken] = useState('');
+  const [showYtSecrets, setShowYtSecrets] = useState(false);
+  const [ytDescription, setYtDescription] = useState('');
+  const [ytTags, setYtTags] = useState('');
+  const [ytCategoryId, setYtCategoryId] = useState('24');
+  const [ytVisibility, setYtVisibility] = useState<YoutubeVisibility>('private');
+  const [ytMadeForKids, setYtMadeForKids] = useState(false);
+  const [ytSortOrder, setYtSortOrder] = useState('0');
+  const [isSavingYt, setIsSavingYt] = useState(false);
+  const [confirmDeleteYtId, setConfirmDeleteYtId] = useState<string | null>(null);
 
   const headerTemplates = useMemo(
     () =>
@@ -386,6 +415,88 @@ export default function TemplateManagerView({
     }
   };
 
+  const sortedYoutubeChannels = useMemo(
+    () =>
+      [...youtubeChannels].sort((a, b) => {
+        if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+        return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+      }),
+    [youtubeChannels]
+  );
+
+  const openCreateYt = () => {
+    setEditingYtId('new');
+    setYtName('');
+    setYtClientId('');
+    setYtClientSecret('');
+    setYtRefreshToken('');
+    setShowYtSecrets(false);
+    setYtDescription('');
+    setYtTags('');
+    setYtCategoryId('24');
+    setYtVisibility('private');
+    setYtMadeForKids(false);
+    setYtSortOrder(String(sortedYoutubeChannels.length * 10));
+    setConfirmDeleteYtId(null);
+  };
+
+  const openEditYt = (ch: YoutubeChannel) => {
+    setEditingYtId(ch.id);
+    setYtName(ch.name);
+    setYtClientId('');
+    setYtClientSecret('');
+    setYtRefreshToken('');
+    setShowYtSecrets(false);
+    setYtDescription(ch.defaultDescription);
+    setYtTags(ch.defaultTags);
+    setYtCategoryId(ch.defaultCategoryId || '24');
+    setYtVisibility(ch.defaultVisibility);
+    setYtMadeForKids(ch.defaultMadeForKids);
+    setYtSortOrder(String(ch.sortOrder));
+    setConfirmDeleteYtId(null);
+  };
+
+  const closeYtForm = () => {
+    setEditingYtId(null);
+    setYtClientId('');
+    setYtClientSecret('');
+    setYtRefreshToken('');
+    setShowYtSecrets(false);
+  };
+
+  const handleSubmitYt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ytName.trim() || isSavingYt) return;
+    if (
+      editingYtId === 'new' &&
+      (!ytClientId.trim() || !ytClientSecret.trim() || !ytRefreshToken.trim())
+    ) {
+      return;
+    }
+
+    setIsSavingYt(true);
+    const parsedOrder = Number(ytSortOrder);
+    const sortOrder = Number.isFinite(parsedOrder) ? Math.round(parsedOrder) : 0;
+    try {
+      const ok = await onSaveYoutubeChannel({
+        id: editingYtId === 'new' ? null : editingYtId,
+        name: ytName.trim(),
+        defaultDescription: ytDescription,
+        defaultTags: ytTags.trim(),
+        defaultCategoryId: ytCategoryId,
+        defaultVisibility: ytVisibility,
+        defaultMadeForKids: ytMadeForKids,
+        clientId: ytClientId.trim() || undefined,
+        clientSecret: ytClientSecret.trim() || undefined,
+        refreshToken: ytRefreshToken.trim() || undefined,
+        sortOrder,
+      });
+      if (ok) closeYtForm();
+    } finally {
+      setIsSavingYt(false);
+    }
+  };
+
   const kindLabel = activeKind === 'header' ? 'ヘッダ' : 'フッタ';
 
   return (
@@ -400,7 +511,7 @@ export default function TemplateManagerView({
             </h1>
           </div>
           <p className="text-xs text-slate-500 tabular-nums">
-            ヘッダ {headerTemplates.length} 件 · フッタ {footerTemplates.length} 件 · ブログ {blogTargets.length} 件 · 投稿履歴 {publishJobs.length} 件
+            ヘッダ {headerTemplates.length} 件 · フッタ {footerTemplates.length} 件 · ブログ {blogTargets.length} 件 · YouTube {youtubeChannels.length} 件 · 投稿履歴 {publishJobs.length} 件
           </p>
         </div>
 
@@ -436,6 +547,18 @@ export default function TemplateManagerView({
             >
               <Plus className="w-4 h-4" />
               <span>はてなブログを登録</span>
+            </button>
+          )}
+
+          {activeTab === 'youtube' && (
+            <button
+              type="button"
+              onClick={openCreateYt}
+              disabled={!isYoutubeTableAvailable}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-red-600 hover:bg-red-700 disabled:bg-slate-300 disabled:text-slate-500 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              <span>YouTube チャンネルを登録</span>
             </button>
           )}
         </div>
@@ -493,6 +616,7 @@ export default function TemplateManagerView({
             setActiveTab('blogs');
             closeTplForm();
             closeBlogForm();
+            closeYtForm();
           }}
           className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
             activeTab === 'blogs'
@@ -503,6 +627,27 @@ export default function TemplateManagerView({
           <Globe className="w-3.5 h-3.5" />
           <span>ブログ連携</span>
           <span className="text-slate-400 font-normal">({blogTargets.length})</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'youtube'}
+          onClick={() => {
+            setActiveTab('youtube');
+            closeTplForm();
+            closeBlogForm();
+            closeYtForm();
+          }}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+            activeTab === 'youtube'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Youtube className="w-3.5 h-3.5 text-red-600" />
+          <span>YouTube連携</span>
+          <span className="text-slate-400 font-normal">({youtubeChannels.length})</span>
         </button>
 
         <button
@@ -1209,7 +1354,377 @@ export default function TemplateManagerView({
         </>
       )}
 
-      {/* ==================== TAB 4: PUBLISH JOBS (SCHEDULED & HISTORY) ==================== */}
+      {/* ==================== TAB 4: YOUTUBE CHANNELS ==================== */}
+      {activeTab === 'youtube' && (
+        <>
+          {!isYoutubeTableAvailable && (
+            <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs sm:text-sm text-amber-950 space-y-1.5">
+              <p className="font-bold flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+                <span>YouTube 連携用テーブル（youtube_channels / youtube_upload_jobs）が未作成です</span>
+              </p>
+              <p className="text-amber-900 leading-relaxed">
+                PostgreSQL に{' '}
+                <code className="font-mono bg-amber-100 px-1.5 py-0.5 rounded">
+                  youtube_publishing.sql
+                </code>{' '}
+                を適用して PostgREST を再読み込みすると、録画キューからの YouTube 自動アップロードが有効になります。
+              </p>
+            </div>
+          )}
+
+          {editingYtId !== null && (
+            <form
+              onSubmit={handleSubmitYt}
+              className="bg-white border-2 border-red-500 rounded-xl p-5 space-y-4 shadow-sm"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Youtube className="w-4 h-4 text-red-600" />
+                  <h2 className="text-sm sm:text-base font-bold text-slate-900">
+                    {editingYtId === 'new'
+                      ? 'YouTube チャンネルを登録'
+                      : 'YouTube チャンネル設定を編集'}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeYtForm}
+                  aria-label="閉じる"
+                  className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div className="sm:col-span-3 space-y-1">
+                  <label htmlFor="yt-ch-name" className="block text-xs font-semibold text-slate-700">
+                    チャンネル表示名
+                  </label>
+                  <input
+                    id="yt-ch-name"
+                    type="text"
+                    required
+                    value={ytName}
+                    onChange={(e) => setYtName(e.target.value)}
+                    placeholder="例: メインチャンネル"
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="yt-ch-order" className="block text-xs font-semibold text-slate-700">
+                    表示順
+                  </label>
+                  <input
+                    id="yt-ch-order"
+                    type="number"
+                    step={1}
+                    value={ytSortOrder}
+                    onChange={(e) => setYtSortOrder(e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-semibold tabular-nums bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
+                  />
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                    <Lock className="w-3.5 h-3.5 text-teal-700" />
+                    <span>
+                      Google OAuth 2.0 認証情報
+                      {editingYtId !== 'new' && '（変更する項目のみ入力・空欄で既存を維持）'}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowYtSecrets((p) => !p)}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                  >
+                    {showYtSecrets ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    <span>{showYtSecrets ? '隠す' : '表示'}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label htmlFor="yt-client-id" className="block text-[11px] font-semibold text-slate-700">
+                      Client ID
+                    </label>
+                    <input
+                      id="yt-client-id"
+                      type={showYtSecrets ? 'text' : 'password'}
+                      required={editingYtId === 'new'}
+                      autoComplete="new-password"
+                      value={ytClientId}
+                      onChange={(e) => setYtClientId(e.target.value)}
+                      placeholder={
+                        editingYtId === 'new'
+                          ? 'xxxx.apps.googleusercontent.com'
+                          : '暗号化保存済み（変更しない場合は空欄）'
+                      }
+                      className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="yt-client-secret" className="block text-[11px] font-semibold text-slate-700">
+                      Client Secret
+                    </label>
+                    <input
+                      id="yt-client-secret"
+                      type={showYtSecrets ? 'text' : 'password'}
+                      required={editingYtId === 'new'}
+                      autoComplete="new-password"
+                      value={ytClientSecret}
+                      onChange={(e) => setYtClientSecret(e.target.value)}
+                      placeholder={
+                        editingYtId === 'new'
+                          ? 'GOCSPX-...'
+                          : '暗号化保存済み（変更しない場合は空欄）'
+                      }
+                      className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="yt-refresh-token" className="block text-[11px] font-semibold text-slate-700">
+                    Refresh Token（初回のみ `node youtube-auth-helper.js` で取得）
+                  </label>
+                  <input
+                    id="yt-refresh-token"
+                    type={showYtSecrets ? 'text' : 'password'}
+                    required={editingYtId === 'new'}
+                    autoComplete="new-password"
+                    value={ytRefreshToken}
+                    onChange={(e) => setYtRefreshToken(e.target.value)}
+                    placeholder={
+                      editingYtId === 'new'
+                        ? '1//0e...'
+                        : '暗号化保存済み（再取得した場合のみ貼り付け）'
+                    }
+                    className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
+                  />
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Client ID / Secret / Refresh Token は PostgreSQL 内で即座に AES-256 暗号化され、ブラウザへは二度と返却されません。
+                </p>
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="yt-def-desc" className="block text-xs font-semibold text-slate-700">
+                  既定の説明文（投稿モーダルに自動セット）
+                </label>
+                <textarea
+                  id="yt-def-desc"
+                  rows={3}
+                  value={ytDescription}
+                  onChange={(e) => setYtDescription(e.target.value)}
+                  placeholder="例: ブログ記事はこちら https://towaz.hatenablog.com/"
+                  className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 resize-y"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <label htmlFor="yt-def-tags" className="block text-xs font-semibold text-slate-700">
+                    既定タグ（カンマ区切り）
+                  </label>
+                  <input
+                    id="yt-def-tags"
+                    type="text"
+                    value={ytTags}
+                    onChange={(e) => setYtTags(e.target.value)}
+                    placeholder="例: ADV,ノベル"
+                    className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="yt-def-cat" className="block text-xs font-semibold text-slate-700">
+                    既定カテゴリ
+                  </label>
+                  <select
+                    id="yt-def-cat"
+                    value={ytCategoryId}
+                    onChange={(e) => setYtCategoryId(e.target.value)}
+                    className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
+                  >
+                    {YOUTUBE_CATEGORY_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="yt-def-vis" className="block text-xs font-semibold text-slate-700">
+                    既定の公開設定
+                  </label>
+                  <select
+                    id="yt-def-vis"
+                    value={ytVisibility}
+                    onChange={(e) => setYtVisibility(e.target.value as YoutubeVisibility)}
+                    className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
+                  >
+                    <option value="private">非公開（安全）</option>
+                    <option value="unlisted">限定公開</option>
+                    <option value="public">公開</option>
+                  </select>
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={ytMadeForKids}
+                  onChange={(e) => setYtMadeForKids(e.target.checked)}
+                  className="rounded border-slate-300 text-teal-700 focus:ring-teal-700"
+                />
+                <span>既定で子ども向け動画に設定する（通常はオフ）</span>
+              </label>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={closeYtForm}
+                  className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg cursor-pointer"
+                >
+                  キャンセル
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    isSavingYt ||
+                    !ytName.trim() ||
+                    (editingYtId === 'new' &&
+                      (!ytClientId.trim() || !ytClientSecret.trim() || !ytRefreshToken.trim()))
+                  }
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 disabled:bg-slate-300 disabled:text-slate-500 rounded-lg transition-colors cursor-pointer"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>{isSavingYt ? '暗号化保存中...' : '暗号化して保存'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {sortedYoutubeChannels.length === 0 && editingYtId === null ? (
+            <div className="py-14 px-6 bg-white border border-slate-200 rounded-xl text-center space-y-3">
+              <Youtube className="w-8 h-8 text-red-300 mx-auto" />
+              <p className="text-sm font-medium text-slate-700">
+                登録済みの YouTube チャンネルはまだありません。
+              </p>
+              <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+                Google OAuth 認証情報を暗号化登録しておくと、録画キューの完了済み動画からワンクリックで YouTube へアップロード（サムネイル自動設定・予約公開対応）できます。
+              </p>
+              {isYoutubeTableAvailable && (
+                <button
+                  type="button"
+                  onClick={openCreateYt}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>最初のチャンネルを登録</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {sortedYoutubeChannels.map((ch) => (
+                <div
+                  key={ch.id}
+                  className="bg-white border border-slate-200 rounded-xl p-4 space-y-3"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Youtube className="w-4 h-4 text-red-600 shrink-0" />
+                        <h3 className="text-sm sm:text-base font-bold text-slate-900 break-words">
+                          {ch.name}
+                        </h3>
+                        {ch.hasCredentials ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full">
+                            <Lock className="w-3 h-3" />
+                            <span>OAuth暗号化保存済み</span>
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 text-[10px] font-bold bg-red-50 text-red-700 border border-red-200 rounded-full">
+                            認証情報未設定
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500">
+                        既定公開:{' '}
+                        {ch.defaultVisibility === 'public'
+                          ? '公開'
+                          : ch.defaultVisibility === 'unlisted'
+                            ? '限定公開'
+                            : '非公開'}
+                        {' · '}カテゴリ ID: {ch.defaultCategoryId}
+                        {ch.defaultTags ? ` · タグ: ${ch.defaultTags}` : ''}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openEditYt(ch)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>編集</span>
+                      </button>
+
+                      {confirmDeleteYtId === ch.id ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteYtId(null)}
+                            className="px-2 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                          >
+                            戻す
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const ok = await onDeleteYoutubeChannel(ch.id);
+                              if (ok) {
+                                setConfirmDeleteYtId(null);
+                                if (editingYtId === ch.id) closeYtForm();
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>削除確定</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteYtId(ch.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-red-700 bg-white border border-red-200 rounded-lg hover:bg-red-50 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>削除</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {ch.defaultDescription && (
+                    <pre className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 whitespace-pre-wrap break-words max-h-24 overflow-y-auto">
+                      {ch.defaultDescription}
+                    </pre>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ==================== TAB 5: PUBLISH JOBS (SCHEDULED & HISTORY) ==================== */}
       {activeTab === 'publish-jobs' && (
         <>
           {!isPublishTableAvailable && (

@@ -339,3 +339,123 @@ export interface DocumentEyecatch {
   sizeBytes: number | null;
   updatedAt: string;
 }
+
+export type YoutubeVisibility = 'private' | 'unlisted' | 'public';
+export type YoutubeUploadJobStatus = 'queued' | 'uploading' | 'done' | 'failed' | 'canceled';
+
+/**
+ * Raw row schema returned by PostgREST `youtube_channels_public` view (never contains credentials).
+ */
+export interface YoutubeChannelRecord {
+  id: string;
+  name?: string | null;
+  default_description?: string | null;
+  default_tags?: string | null;
+  default_category_id?: string | null;
+  default_visibility?: YoutubeVisibility | string | null;
+  default_made_for_kids?: boolean | null;
+  has_credentials?: boolean | null;
+  sort_order?: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface YoutubeChannel {
+  id: string;
+  name: string;
+  defaultDescription: string;
+  defaultTags: string;
+  defaultCategoryId: string;
+  defaultVisibility: YoutubeVisibility;
+  defaultMadeForKids: boolean;
+  hasCredentials: boolean;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SaveYoutubeChannelInput {
+  id?: string | null;
+  name: string;
+  defaultDescription: string;
+  defaultTags: string;
+  defaultCategoryId: string;
+  defaultVisibility: YoutubeVisibility;
+  defaultMadeForKids: boolean;
+  clientId?: string;
+  clientSecret?: string;
+  refreshToken?: string;
+  sortOrder: number;
+}
+
+/**
+ * Raw row schema returned by PostgREST `youtube_upload_jobs` table.
+ */
+export interface YoutubeUploadJobRecord {
+  id: string;
+  record_job_id?: string | null;
+  document_id: string;
+  youtube_channel_id: string;
+  channel_name?: string | null;
+  video_filename?: string | null;
+  video_format?: RecordFormat | string | null;
+  title?: string | null;
+  description?: string | null;
+  tags?: string | null;
+  category_id?: string | null;
+  visibility?: YoutubeVisibility | string | null;
+  publish_at?: string | null;
+  made_for_kids?: boolean | null;
+  use_eyecatch_thumbnail?: boolean | null;
+  status?: YoutubeUploadJobStatus | string | null;
+  youtube_video_id?: string | null;
+  youtube_url?: string | null;
+  thumbnail_applied?: boolean | null;
+  error_message?: string | null;
+  created_at: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+}
+
+export interface YoutubeUploadJob {
+  id: string;
+  recordJobId: string | null;
+  documentId: string;
+  youtubeChannelId: string;
+  channelName: string;
+  videoFilename: string;
+  videoFormat: RecordFormat;
+  title: string;
+  description: string;
+  tags: string;
+  categoryId: string;
+  visibility: YoutubeVisibility;
+  publishAt: string | null;
+  madeForKids: boolean;
+  useEyecatchThumbnail: boolean;
+  status: YoutubeUploadJobStatus;
+  youtubeVideoId: string | null;
+  youtubeUrl: string | null;
+  thumbnailApplied: boolean;
+  errorMessage: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface EnqueueYoutubeUploadInput {
+  recordJobId: string | null;
+  documentId: string;
+  youtubeChannelId: string;
+  channelName: string;
+  videoFilename: string;
+  videoFormat: RecordFormat;
+  title: string;
+  description: string;
+  tags: string;
+  categoryId: string;
+  visibility: YoutubeVisibility;
+  publishAt: string | null;
+  madeForKids: boolean;
+  useEyecatchThumbnail: boolean;
+}
