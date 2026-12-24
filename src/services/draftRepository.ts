@@ -4,8 +4,15 @@
  */
 
 import {
+  BlogContentMode,
+  BlogTarget,
+  BlogTargetRecord,
+  BlogVisibility,
   DocumentRecord,
   EditorDraft,
+  PublishJob,
+  PublishJobRecord,
+  PublishJobStatus,
   RecordFormat,
   RecordFps,
   RecordJob,
@@ -15,6 +22,7 @@ import {
   RecordQueueOptions,
   RecordResolution,
   RecordStatus,
+  SaveBlogTargetInput,
   ScenarioConfig,
   ScriptTemplate,
   ScriptTemplateKind,
@@ -285,6 +293,84 @@ function mapScriptTemplateRow(row: ScriptTemplateRecord): ScriptTemplate {
     sortOrder: Number.isFinite(sortNum) ? Math.round(sortNum) : 0,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  };
+}
+
+function normalizeBlogContentMode(value: unknown): BlogContentMode {
+  if (value === 'plain' || value === 'html-raw') return value;
+  return 'html-wysiwyg';
+}
+
+function normalizeBlogVisibility(value: unknown): BlogVisibility {
+  return value === 'publish' ? 'publish' : 'draft';
+}
+
+function normalizePublishJobStatus(value: unknown): PublishJobStatus {
+  if (
+    value === 'queued' ||
+    value === 'publishing' ||
+    value === 'done' ||
+    value === 'failed' ||
+    value === 'canceled'
+  ) {
+    return value;
+  }
+  return 'queued';
+}
+
+function mapBlogTargetRow(row: BlogTargetRecord): BlogTarget {
+  const sortNum = typeof row.sort_order === 'number' ? row.sort_order : Number(row.sort_order);
+  return {
+    id: row.id,
+    name: typeof row.name === 'string' && row.name.trim() ? row.name : '無題ブログ',
+    provider: 'hatena',
+    hatenaId: typeof row.hatena_id === 'string' ? row.hatena_id : '',
+    blogId: typeof row.blog_id === 'string' ? row.blog_id : '',
+    endpointUrl: typeof row.endpoint_url === 'string' ? row.endpoint_url : '',
+    contentMode: normalizeBlogContentMode(row.content_mode),
+    defaultHeaderId:
+      typeof row.default_header_id === 'string' && row.default_header_id.trim()
+        ? row.default_header_id
+        : null,
+    defaultFooterId:
+      typeof row.default_footer_id === 'string' && row.default_footer_id.trim()
+        ? row.default_footer_id
+        : null,
+    defaultVisibility: normalizeBlogVisibility(row.default_visibility),
+    defaultCategories: typeof row.default_categories === 'string' ? row.default_categories : '',
+    hasCredentials: Boolean(row.has_credentials),
+    sortOrder: Number.isFinite(sortNum) ? Math.round(sortNum) : 0,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapPublishJobRow(row: PublishJobRecord): PublishJob {
+  return {
+    id: row.id,
+    documentId: row.document_id,
+    blogTargetId: row.blog_target_id,
+    blogName: typeof row.blog_name === 'string' && row.blog_name.trim() ? row.blog_name : 'ブログ',
+    title: typeof row.title === 'string' && row.title.trim() ? row.title : '無題',
+    bodyContent: typeof row.body_content === 'string' ? row.body_content : '',
+    visibility: normalizeBlogVisibility(row.visibility),
+    categories: typeof row.categories === 'string' ? row.categories : '',
+    scheduledAt:
+      typeof row.scheduled_at === 'string' && row.scheduled_at.trim() ? row.scheduled_at : null,
+    status: normalizePublishJobStatus(row.status),
+    publishedUrl:
+      typeof row.published_url === 'string' && row.published_url.trim() ? row.published_url : null,
+    externalPostId:
+      typeof row.external_post_id === 'string' && row.external_post_id.trim()
+        ? row.external_post_id
+        : null,
+    errorMessage:
+      typeof row.error_message === 'string' && row.error_message.trim() ? row.error_message : null,
+    createdAt: row.created_at,
+    startedAt:
+      typeof row.started_at === 'string' && row.started_at.trim() ? row.started_at : null,
+    finishedAt:
+      typeof row.finished_at === 'string' && row.finished_at.trim() ? row.finished_at : null,
   };
 }
 
@@ -872,6 +958,134 @@ class PostgrestDraftRepository {
   async deleteTemplate(id: string): Promise<void> {
     const encodedId = assertValidDocumentId(id);
     await postgrestFetch(`/script_templates?id=eq.${encodedId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async listBlogTargets(
+    accessKeyOverride?: string
+  ): Promise<{ available: boolean; targets: BlogTarget[] }> {
+    try {
+      const res = await postgrestFetch(
+        '/blog_targets_public?select=*&order=sort_order.asc,updated_at.desc',
+        { method: 'GET', accessKeyOverride }
+      );
+      const rows = (await res.json()) as BlogTargetRecord[];
+      if (!Array.isArray(rows)) return { available: true, targets: [] };
+      return { available: true, targets: rows.map(mapBlogTargetRow) };
+    } catch (err: unknown) {
+      if (err instanceof ApiRequestError && err.status === 404) {
+        return { available: false, targets: [] };
+      }
+      throw err;
+    }
+  }
+
+  async saveBlogTarget(input: SaveBlogTargetInput): Promise<BlogTarget> {
+    const res = await postgrestFetch('/rpc/save_blog_target', {
+      method: 'POST',
+      body: {
+        p_id: input.id || null,
+        p_name: input.name.trim(),
+        p_provider: input.provider || 'hatena',
+        p_hatena_id: input.hatenaId.trim(),
+        p_blog_id: input.blogId.trim(),
+        p_endpoint_url: (input.endpointUrl || '').trim(),
+        p_content_mode: input.contentMode,
+        p_default_header_id: input.defaultHeaderId || null,
+        p_default_footer_id: input.defaultFooterId || null,
+        p_default_visibility: input.defaultVisibility,
+        p_default_categories: input.defaultCategories.trim(),
+        p_api_key: input.apiKey && input.apiKey.trim() ? input.apiKey.trim() : null,
+        p_sort_order: Number.isFinite(input.sortOrder) ? Math.round(input.sortOrder) : 0,
+      },
+    });
+    const data = (await res.json()) as BlogTargetRecord | BlogTargetRecord[];
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || !row.id) {
+      throw new ApiRequestError(500, 'ブログ連携先の保存レスポンスが空でした。');
+    }
+    return mapBlogTargetRow(row);
+  }
+
+  async deleteBlogTarget(id: string): Promise<void> {
+    assertValidDocumentId(id);
+    await postgrestFetch('/rpc/delete_blog_target', {
+      method: 'POST',
+      body: { p_id: id.trim() },
+    });
+  }
+
+  async listPublishJobs(
+    limit = 100,
+    accessKeyOverride?: string
+  ): Promise<{ available: boolean; jobs: PublishJob[] }> {
+    try {
+      const res = await postgrestFetch(
+        `/publish_jobs?select=*&order=created_at.desc&limit=${Math.max(1, Math.min(300, limit))}`,
+        { method: 'GET', accessKeyOverride }
+      );
+      const rows = (await res.json()) as PublishJobRecord[];
+      if (!Array.isArray(rows)) return { available: true, jobs: [] };
+      return { available: true, jobs: rows.map(mapPublishJobRow) };
+    } catch (err: unknown) {
+      if (err instanceof ApiRequestError && err.status === 404) {
+        return { available: false, jobs: [] };
+      }
+      throw err;
+    }
+  }
+
+  async enqueuePublishJob(input: {
+    documentId: string;
+    blogTargetId: string;
+    blogName: string;
+    title: string;
+    bodyContent: string;
+    visibility: BlogVisibility;
+    categories: string;
+    scheduledAt: string | null;
+  }): Promise<PublishJob> {
+    assertValidDocumentId(input.documentId);
+    assertValidDocumentId(input.blogTargetId);
+
+    const res = await postgrestFetch('/publish_jobs', {
+      method: 'POST',
+      extraHeaders: { Prefer: 'return=representation' },
+      body: {
+        document_id: input.documentId.trim(),
+        blog_target_id: input.blogTargetId.trim(),
+        blog_name: input.blogName.trim() || 'はてなブログ',
+        title: input.title.trim() || '無題',
+        body_content: input.bodyContent,
+        visibility: input.visibility,
+        categories: input.categories.trim(),
+        scheduled_at: input.scheduledAt || null,
+        status: 'queued',
+      },
+    });
+    const data = (await res.json()) as PublishJobRecord | PublishJobRecord[];
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || !row.id) {
+      throw new ApiRequestError(500, '投稿ジョブの作成レスポンスが空でした。');
+    }
+    return mapPublishJobRow(row);
+  }
+
+  async cancelPublishJob(jobId: string): Promise<void> {
+    const encodedId = assertValidDocumentId(jobId);
+    await postgrestFetch(`/publish_jobs?id=eq.${encodedId}&status=eq.queued`, {
+      method: 'PATCH',
+      body: {
+        status: 'canceled',
+        finished_at: new Date().toISOString(),
+      },
+    });
+  }
+
+  async deletePublishJob(jobId: string): Promise<void> {
+    const encodedId = assertValidDocumentId(jobId);
+    await postgrestFetch(`/publish_jobs?id=eq.${encodedId}`, {
       method: 'DELETE',
     });
   }

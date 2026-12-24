@@ -6,11 +6,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AssetSyncState,
+  BlogTarget,
+  BlogVisibility,
   EditorDraft,
   PlayerPlaybackMode,
+  PublishJob,
   RecordFormat,
   RecordJob,
   RecordQueueOptions,
+  SaveBlogTargetInput,
   SaveStatus,
   ScenarioConfig,
   ScriptTemplate,
@@ -37,7 +41,7 @@ import AssetPicker from './components/AssetPicker';
 import ScenarioListView from './components/ScenarioListView';
 import ScriptEditorWorkspace, { PreviewOverride } from './components/ScriptEditorWorkspace';
 import RecordQueueView, { formatDurationJapanese } from './components/RecordQueueView';
-import TemplateManagerView from './components/TemplateManagerView';
+import TemplateManagerView, { TemplateManagerTab } from './components/TemplateManagerView';
 import ProductionPreviewModal from './components/ProductionPreviewModal';
 import {
   AlertCircle,
@@ -84,6 +88,8 @@ interface RecordNotice {
   recordFile: string | null;
   recordError: string | null;
   qualitySummary?: string;
+  kind?: 'record' | 'publish';
+  publishedUrl?: string | null;
 }
 
 const AUTO_SAVE_DELAY_MS = 1000;
@@ -154,6 +160,12 @@ export default function App() {
   const [templatesAvailable, setTemplatesAvailable] = useState<boolean>(false);
   const [isLoadingTemplates, setIsLoadingTemplates] = useState<boolean>(false);
   const [templatesError, setTemplatesError] = useState<string | null>(null);
+  const [templateInitialTab, setTemplateInitialTab] = useState<TemplateManagerTab>('header');
+  const [blogTargets, setBlogTargets] = useState<BlogTarget[]>([]);
+  const [blogTargetsAvailable, setBlogTargetsAvailable] = useState<boolean>(false);
+  const [publishJobs, setPublishJobs] = useState<PublishJob[]>([]);
+  const [publishJobsAvailable, setPublishJobsAvailable] = useState<boolean>(false);
+  const [blogError, setBlogError] = useState<string | null>(null);
   const [isPollingRecordStatus, setIsPollingRecordStatus] = useState<boolean>(false);
   const [notificationPermission, setNotificationPermission] = useState<
     NotificationPermission | 'unsupported'
@@ -171,6 +183,8 @@ export default function App() {
   draftsRef.current = drafts;
   const recordJobsRef = useRef<RecordJob[]>(recordJobs);
   recordJobsRef.current = recordJobs;
+  const publishJobsRef = useRef<PublishJob[]>(publishJobs);
+  publishJobsRef.current = publishJobs;
 
   const activeDraft = useMemo(
     () => drafts.find((d) => d.id === activeDraftId) ?? null,
@@ -180,6 +194,18 @@ export default function App() {
   const activeRecordJobs = useMemo(
     () => recordJobs.filter((j) => j.status === 'queued' || j.status === 'recording'),
     [recordJobs]
+  );
+
+  const activeImmediatePublishJobs = useMemo(
+    () =>
+      publishJobs.filter((j) => {
+        if (j.status === 'publishing') return true;
+        if (j.status !== 'queued') return false;
+        if (!j.scheduledAt) return true;
+        const schedMs = new Date(j.scheduledAt).getTime();
+        return Number.isFinite(schedMs) && schedMs <= Date.now() + 2 * 60 * 1000;
+      }),
+    [publishJobs]
   );
 
   const activeRecordingDrafts = useMemo(
@@ -263,6 +289,86 @@ export default function App() {
         return null;
       } finally {
         setIsLoadingTemplates(false);
+      }
+    },
+    [triggerUnauthorizedPrompt]
+  );
+
+  const loadBlogData = useCallback(
+    async (options?: { accessKeyOverride?: string; detectCompletions?: boolean }) => {
+      setBlogError(null);
+      try {
+        const [targetsRes, jobsRes] = await Promise.all([
+          draftRepository.listBlogTargets(options?.accessKeyOverride),
+          draftRepository.listPublishJobs(100, options?.accessKeyOverride),
+        ]);
+        setBlogTargetsAvailable(targetsRes.available);
+        setBlogTargets(targetsRes.available ? targetsRes.targets : []);
+        setPublishJobsAvailable(jobsRes.available);
+
+        if (jobsRes.available && options?.detectCompletions && publishJobsRef.current.length > 0) {
+          const prevById = new Map<string, PublishJob>(
+            publishJobsRef.current.map((j) => [j.id, j] as const)
+          );
+          const newlyFinished: RecordNotice[] = [];
+          for (const nextJob of jobsRes.jobs) {
+            const prevJob = prevById.get(nextJob.id);
+            if (!prevJob) continue;
+            const wasActive = prevJob.status === 'queued' || prevJob.status === 'publishing';
+            if (wasActive && (nextJob.status === 'done' || nextJob.status === 'failed')) {
+              const visLabel = nextJob.visibility === 'publish' ? '公開' : '下書き';
+              newlyFinished.push({
+                id: `pub-${nextJob.id}-${nextJob.finishedAt || Date.now()}`,
+                draftId: nextJob.documentId,
+                title: nextJob.title,
+                status: nextJob.status,
+                recordFile: null,
+                recordError: nextJob.errorMessage,
+                qualitySummary: `${nextJob.blogName}（${visLabel}）`,
+                kind: 'publish',
+                publishedUrl: nextJob.publishedUrl,
+              });
+            }
+          }
+
+          if (newlyFinished.length > 0) {
+            setRecordNotices((prev) => [...newlyFinished, ...prev].slice(0, 6));
+            if (
+              typeof window !== 'undefined' &&
+              'Notification' in window &&
+              Notification.permission === 'granted'
+            ) {
+              for (const notice of newlyFinished) {
+                try {
+                  const titleText =
+                    notice.status === 'done'
+                      ? `ブログ投稿完了: ${notice.title}`
+                      : `ブログ投稿失敗: ${notice.title}`;
+                  const bodyText =
+                    notice.status === 'done'
+                      ? [notice.qualitySummary, notice.publishedUrl]
+                          .filter(Boolean)
+                          .join('\n') || '投稿が完了しました。'
+                      : notice.recordError || '投稿中にエラーが発生しました。';
+                  new Notification(titleText, { body: bodyText });
+                } catch {
+                  // Ignore notification errors
+                }
+              }
+            }
+          }
+        }
+
+        setPublishJobs(jobsRes.available ? jobsRes.jobs : []);
+      } catch (err: unknown) {
+        if (err instanceof UnauthorizedError) {
+          if (options?.accessKeyOverride) throw err;
+          triggerUnauthorizedPrompt(err.message);
+          return;
+        }
+        setBlogError(
+          err instanceof Error ? err.message : 'ブログ連携データの取得に失敗しました。'
+        );
       }
     },
     [triggerUnauthorizedPrompt]
@@ -642,8 +748,31 @@ export default function App() {
       loadDocuments();
       loadRecordJobs();
       loadTemplates();
+      loadBlogData();
     }
-  }, [hasAccessKey, loadDocuments, loadRecordJobs, loadTemplates]);
+  }, [hasAccessKey, loadDocuments, loadRecordJobs, loadTemplates, loadBlogData]);
+
+  // Auto-poll blog publish jobs when any immediate/due job is pending or viewing templates/publish tab
+  useEffect(() => {
+    if (!hasAccessKey) return;
+    if (activeImmediatePublishJobs.length === 0 && view !== 'templates') return;
+
+    const intervalId = window.setInterval(() => {
+      void loadBlogData({ detectCompletions: true });
+    }, RECORD_STATUS_POLL_INTERVAL_MS);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void loadBlogData({ detectCompletions: true });
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [hasAccessKey, activeImmediatePublishJobs.length, view, loadBlogData]);
 
   // Automatically poll PostgREST while any recording is queued/running or when viewing the queue
   useEffect(() => {
@@ -1119,6 +1248,124 @@ export default function App() {
     }
   };
 
+  const handleSaveBlogTarget = async (input: SaveBlogTargetInput): Promise<boolean> => {
+    setBlogError(null);
+    try {
+      const saved = await draftRepository.saveBlogTarget(input);
+      setBlogTargets((prev) => {
+        const exists = prev.some((b) => b.id === saved.id);
+        return exists ? prev.map((b) => (b.id === saved.id ? saved : b)) : [...prev, saved];
+      });
+      showSyncNotice('success', `ブログ連携「${saved.name}」を暗号化保存しました`);
+      return true;
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        setBlogError(
+          err instanceof Error ? err.message : 'ブログ連携先の保存に失敗しました。'
+        );
+      }
+      return false;
+    }
+  };
+
+  const handleDeleteBlogTarget = async (id: string): Promise<boolean> => {
+    setBlogError(null);
+    try {
+      await draftRepository.deleteBlogTarget(id);
+      setBlogTargets((prev) => prev.filter((b) => b.id !== id));
+      showSyncNotice('success', 'ブログ連携先を削除しました');
+      return true;
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        setBlogError(
+          err instanceof Error ? err.message : 'ブログ連携先の削除に失敗しました。'
+        );
+      }
+      return false;
+    }
+  };
+
+  const handlePublishToBlog = async (input: {
+    documentId: string;
+    blogTargetId: string;
+    blogName: string;
+    title: string;
+    bodyContent: string;
+    visibility: BlogVisibility;
+    categories: string;
+    scheduledAt: string | null;
+  }): Promise<boolean> => {
+    setBlogError(null);
+    try {
+      const created = await draftRepository.enqueuePublishJob(input);
+      setPublishJobs((prev) => [created, ...prev]);
+      const visLabel = created.visibility === 'publish' ? '公開' : '下書き';
+      showSyncNotice(
+        'success',
+        created.scheduledAt
+          ? `「${created.title}」の予約投稿を登録しました（${created.blogName} / ${visLabel}）`
+          : `「${created.title}」を${created.blogName}へ${visLabel}投稿キューに投入しました`
+      );
+      return true;
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        const msg = err instanceof Error ? err.message : 'ブログ投稿の登録に失敗しました。';
+        setBlogError(msg);
+        showSyncNotice('error', msg);
+      }
+      return false;
+    }
+  };
+
+  const handleCancelPublishJob = async (jobId: string): Promise<boolean> => {
+    setBlogError(null);
+    try {
+      await draftRepository.cancelPublishJob(jobId);
+      setPublishJobs((prev) =>
+        prev.map((j) =>
+          j.id === jobId
+            ? { ...j, status: 'canceled', finishedAt: new Date().toISOString() }
+            : j
+        )
+      );
+      showSyncNotice('success', '予約投稿をキャンセルしました');
+      return true;
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        setBlogError(
+          err instanceof Error ? err.message : '予約投稿のキャンセルに失敗しました。'
+        );
+      }
+      return false;
+    }
+  };
+
+  const handleDeletePublishJob = async (jobId: string): Promise<boolean> => {
+    setBlogError(null);
+    try {
+      await draftRepository.deletePublishJob(jobId);
+      setPublishJobs((prev) => prev.filter((j) => j.id !== jobId));
+      return true;
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        setBlogError(
+          err instanceof Error ? err.message : '投稿履歴の削除に失敗しました。'
+        );
+      }
+      return false;
+    }
+  };
+
   const handleUpdateActiveDraft = (
     patch: Partial<Pick<EditorDraft, 'title' | 'assetId' | 'content'>>
   ) => {
@@ -1182,10 +1429,12 @@ export default function App() {
     void loadRecordJobs();
   };
 
-  const handleSwitchToTemplates = async () => {
+  const handleSwitchToTemplates = async (tab: TemplateManagerTab = 'header') => {
     await flushPendingSave();
+    setTemplateInitialTab(tab);
     setView('templates');
     void loadTemplates();
+    void loadBlogData();
   };
 
   const handleOpenPreview = (
@@ -1394,7 +1643,7 @@ export default function App() {
                   >
                     <span className="inline-flex items-center gap-2.5">
                       <FileCode2 className="w-4 h-4 shrink-0" />
-                      <span>ヘッダ・フッタ</span>
+                      <span>ヘッダ・ブログ</span>
                     </span>
                     {view === 'templates' && (
                       <Check className="w-4 h-4 text-teal-700 shrink-0" />
@@ -1514,14 +1763,14 @@ export default function App() {
 
           <button
             type="button"
-            onClick={handleSwitchToTemplates}
+            onClick={() => void handleSwitchToTemplates('header')}
             className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               view === 'templates'
                 ? 'text-slate-900 underline underline-offset-8 decoration-2 decoration-teal-700'
                 : 'hover:text-slate-900'
             }`}
           >
-            ヘッダ・フッタ
+            ヘッダ・ブログ
           </button>
 
           {activeDraft && (
@@ -1695,11 +1944,25 @@ export default function App() {
             isTableAvailable={templatesAvailable}
             isLoading={isLoadingTemplates}
             errorMessage={templatesError}
+            blogTargets={blogTargets}
+            isBlogTableAvailable={blogTargetsAvailable}
+            publishJobs={publishJobs}
+            isPublishTableAvailable={publishJobsAvailable}
+            blogErrorMessage={blogError}
             playerTarget={playerTarget}
-            onRefresh={() => void loadTemplates()}
+            initialTab={templateInitialTab}
+            onRefresh={() => {
+              void loadTemplates();
+              void loadBlogData();
+            }}
             onCreateTemplate={handleCreateTemplate}
             onUpdateTemplate={handleUpdateTemplate}
             onDeleteTemplate={handleDeleteTemplate}
+            onSaveBlogTarget={handleSaveBlogTarget}
+            onDeleteBlogTarget={handleDeleteBlogTarget}
+            onCancelPublishJob={handleCancelPublishJob}
+            onDeletePublishJob={handleDeletePublishJob}
+            onOpenDocument={handleOpenDraft}
           />
         ) : view === 'editor' && activeDraft ? (
           <ScriptEditorWorkspace
@@ -1728,7 +1991,10 @@ export default function App() {
             queueingRecordFormats={queueingRecordFormats}
             allowMultipleRecordQueue={recordJobsAvailable}
             templates={templates}
-            onManageTemplates={handleSwitchToTemplates}
+            blogTargets={blogTargets}
+            publishJobs={publishJobs}
+            onManageTemplates={(tab) => void handleSwitchToTemplates(tab || 'header')}
+            onPublishToBlog={handlePublishToBlog}
             onPlayDraft={handlePlayDraft}
             onOpenDraft={handleOpenDraft}
             onQueueRecording={handleQueueRecording}
@@ -1804,13 +2070,29 @@ export default function App() {
               )}
               <div className="min-w-0 flex-1 space-y-0.5">
                 <p className="text-xs font-bold">
-                  {notice.status === 'done' ? '録画が完了しました' : '録画に失敗しました'}
+                  {notice.kind === 'publish'
+                    ? notice.status === 'done'
+                      ? 'ブログ投稿が完了しました'
+                      : 'ブログ投稿に失敗しました'
+                    : notice.status === 'done'
+                      ? '録画が完了しました'
+                      : '録画に失敗しました'}
                 </p>
                 <p className="text-xs font-medium truncate opacity-95">{notice.title}</p>
                 {notice.status === 'done' && notice.qualitySummary && (
                   <p className="text-[11px] font-semibold text-emerald-300 truncate">
                     {notice.qualitySummary}
                   </p>
+                )}
+                {notice.status === 'done' && notice.publishedUrl && (
+                  <a
+                    href={notice.publishedUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-block text-[11px] font-semibold text-teal-200 underline hover:text-white truncate max-w-full"
+                  >
+                    記事を開く ↗
+                  </a>
                 )}
                 {notice.status === 'done' && notice.recordFile && (
                   <p className="text-[11px] font-mono text-emerald-200 truncate">

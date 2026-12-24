@@ -210,3 +210,105 @@ export interface ScriptTemplate {
   createdAt: string;
   updatedAt: string;
 }
+
+export type BlogProvider = 'hatena';
+export type BlogContentMode = 'html-wysiwyg' | 'plain' | 'html-raw';
+export type BlogVisibility = 'draft' | 'publish';
+export type PublishJobStatus = 'queued' | 'publishing' | 'done' | 'failed' | 'canceled';
+
+/**
+ * Raw row schema returned by PostgREST `blog_targets_public` view (never contains credentials).
+ */
+export interface BlogTargetRecord {
+  id: string;
+  name?: string | null;
+  provider?: BlogProvider | string | null;
+  hatena_id?: string | null;
+  blog_id?: string | null;
+  endpoint_url?: string | null;
+  content_mode?: BlogContentMode | string | null;
+  default_header_id?: string | null;
+  default_footer_id?: string | null;
+  default_visibility?: BlogVisibility | string | null;
+  default_categories?: string | null;
+  has_credentials?: boolean | null;
+  sort_order?: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BlogTarget {
+  id: string;
+  name: string;
+  provider: BlogProvider;
+  hatenaId: string;
+  blogId: string;
+  endpointUrl: string;
+  contentMode: BlogContentMode;
+  defaultHeaderId: string | null;
+  defaultFooterId: string | null;
+  defaultVisibility: BlogVisibility;
+  defaultCategories: string;
+  hasCredentials: boolean;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SaveBlogTargetInput {
+  id?: string | null;
+  name: string;
+  provider?: BlogProvider;
+  hatenaId: string;
+  blogId: string;
+  endpointUrl?: string;
+  contentMode: BlogContentMode;
+  defaultHeaderId: string | null;
+  defaultFooterId: string | null;
+  defaultVisibility: BlogVisibility;
+  defaultCategories: string;
+  /** Plaintext API key sent only over HTTPS to pgcrypto RPC; omit/empty on update to keep existing key */
+  apiKey?: string;
+  sortOrder: number;
+}
+
+/**
+ * Raw row schema returned by PostgREST `publish_jobs` table.
+ */
+export interface PublishJobRecord {
+  id: string;
+  document_id: string;
+  blog_target_id: string;
+  blog_name?: string | null;
+  title?: string | null;
+  body_content?: string | null;
+  visibility?: BlogVisibility | string | null;
+  categories?: string | null;
+  scheduled_at?: string | null;
+  status?: PublishJobStatus | string | null;
+  published_url?: string | null;
+  external_post_id?: string | null;
+  error_message?: string | null;
+  created_at: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+}
+
+export interface PublishJob {
+  id: string;
+  documentId: string;
+  blogTargetId: string;
+  blogName: string;
+  title: string;
+  bodyContent: string;
+  visibility: BlogVisibility;
+  categories: string;
+  scheduledAt: string | null;
+  status: PublishJobStatus;
+  publishedUrl: string | null;
+  externalPostId: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}

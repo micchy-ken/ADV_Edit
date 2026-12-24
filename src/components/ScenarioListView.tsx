@@ -5,9 +5,12 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  BlogTarget,
+  BlogVisibility,
   EditorDraft,
   PlaybackScope,
   PlayerPlaybackMode,
+  PublishJob,
   RecordFormat,
   RecordFps,
   RecordQueueOptions,
@@ -25,17 +28,22 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  CalendarClock,
   Check,
   Copy,
+  ExternalLink,
   FileCode2,
   FileText,
   Film,
   FolderOpen,
+  Globe,
   Info,
+  Loader2,
   Play,
   Plus,
   RefreshCw,
   Search,
+  Send,
   Trash2,
   X,
 } from 'lucide-react';
@@ -52,7 +60,19 @@ interface ScenarioListViewProps {
   queueingRecordFormats: Record<string, RecordFormat>;
   allowMultipleRecordQueue?: boolean;
   templates: ScriptTemplate[];
-  onManageTemplates: () => void;
+  blogTargets: BlogTarget[];
+  publishJobs: PublishJob[];
+  onManageTemplates: (initialTab?: 'header' | 'footer' | 'blogs' | 'publish-jobs') => void;
+  onPublishToBlog: (input: {
+    documentId: string;
+    blogTargetId: string;
+    blogName: string;
+    title: string;
+    bodyContent: string;
+    visibility: BlogVisibility;
+    categories: string;
+    scheduledAt: string | null;
+  }) => Promise<boolean>;
   onPlayDraft: (
     draftId: string,
     mode?: PlayerPlaybackMode,
@@ -94,7 +114,10 @@ export default function ScenarioListView({
   queueingRecordFormats,
   allowMultipleRecordQueue = false,
   templates,
+  blogTargets,
+  publishJobs,
   onManageTemplates,
+  onPublishToBlog,
   onPlayDraft,
   onOpenDraft,
   onQueueRecording,
@@ -118,6 +141,12 @@ export default function ScenarioListView({
   const [selectedHeaderId, setSelectedHeaderId] = useState<string>('');
   const [selectedFooterId, setSelectedFooterId] = useState<string>('');
   const [copiedFullText, setCopiedFullText] = useState<boolean>(false);
+  const [selectedBlogId, setSelectedBlogId] = useState<string>('');
+  const [publishVisibility, setPublishVisibility] = useState<BlogVisibility>('draft');
+  const [publishCategories, setPublishCategories] = useState<string>('');
+  const [useScheduledPublish, setUseScheduledPublish] = useState<boolean>(false);
+  const [scheduledDateTimeInput, setScheduledDateTimeInput] = useState<string>('');
+  const [isSubmittingPublish, setIsSubmittingPublish] = useState<boolean>(false);
   const [lastArchivedInfo, setLastArchivedInfo] = useState<{
     id: string;
     title: string;
@@ -160,8 +189,21 @@ export default function ScenarioListView({
     [templates]
   );
 
-  const handleCopyFullText = async () => {
-    if (!infoDraft) return;
+  const sortedBlogTargets = useMemo(
+    () => [...blogTargets].sort((a, b) => a.sortOrder - b.sortOrder),
+    [blogTargets]
+  );
+
+  const infoDraftPublishJobs = useMemo(
+    () =>
+      infoDraft
+        ? publishJobs.filter((j) => j.documentId === infoDraft.id).slice(0, 3)
+        : [],
+    [infoDraft, publishJobs]
+  );
+
+  const buildCombinedFullText = () => {
+    if (!infoDraft) return '';
     const headerTpl = headerTemplates.find((t) => t.id === selectedHeaderId);
     const footerTpl = footerTemplates.find((t) => t.id === selectedFooterId);
 
@@ -175,7 +217,24 @@ export default function ScenarioListView({
     if (footerTpl && footerTpl.content.trim().length > 0) {
       parts.push(footerTpl.content.replace(/^\s+/, ''));
     }
-    const fullText = parts.join('\n\n');
+    return parts.join('\n\n');
+  };
+
+  const handleSelectBlogTarget = (nextBlogId: string) => {
+    setSelectedBlogId(nextBlogId);
+    setCopiedFullText(false);
+    if (!nextBlogId) return;
+    const target = sortedBlogTargets.find((b) => b.id === nextBlogId);
+    if (!target) return;
+    setSelectedHeaderId(target.defaultHeaderId || '');
+    setSelectedFooterId(target.defaultFooterId || '');
+    setPublishVisibility(target.defaultVisibility);
+    setPublishCategories(target.defaultCategories);
+  };
+
+  const handleCopyFullText = async () => {
+    if (!infoDraft) return;
+    const fullText = buildCombinedFullText();
 
     try {
       await navigator.clipboard.writeText(fullText);
@@ -194,6 +253,36 @@ export default function ScenarioListView({
     }
     setCopiedFullText(true);
     window.setTimeout(() => setCopiedFullText(false), 2000);
+  };
+
+  const handlePublishSubmit = async () => {
+    if (!infoDraft || !selectedBlogId || isSubmittingPublish) return;
+    const target = sortedBlogTargets.find((b) => b.id === selectedBlogId);
+    if (!target) return;
+
+    let scheduledAtIso: string | null = null;
+    if (useScheduledPublish && scheduledDateTimeInput) {
+      const d = new Date(scheduledDateTimeInput);
+      if (!Number.isNaN(d.getTime())) {
+        scheduledAtIso = d.toISOString();
+      }
+    }
+
+    setIsSubmittingPublish(true);
+    try {
+      await onPublishToBlog({
+        documentId: infoDraft.id,
+        blogTargetId: target.id,
+        blogName: target.name,
+        title: infoDraft.title,
+        bodyContent: buildCombinedFullText(),
+        visibility: publishVisibility,
+        categories: publishCategories,
+        scheduledAt: scheduledAtIso,
+      });
+    } finally {
+      setIsSubmittingPublish(false);
+    }
   };
 
   const closeInfoPopup = () => {
@@ -224,6 +313,11 @@ export default function ScenarioListView({
     setSelectedHeaderId('');
     setSelectedFooterId('');
     setCopiedFullText(false);
+    setSelectedBlogId('');
+    setPublishVisibility('draft');
+    setPublishCategories('');
+    setUseScheduledPublish(false);
+    setScheduledDateTimeInput('');
   };
 
   useEffect(() => {
@@ -1107,23 +1201,47 @@ export default function ScenarioListView({
                 </div>
               </div>
 
-              {/* Full Text Copy with Header & Footer Templates */}
+              {/* Full Text Copy & One-Click / Scheduled Blog Publish */}
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-slate-700">
-                    全文コピー（ヘッダ・フッタ付与）
+                    全文コピー・ブログ投稿
                   </span>
                   <button
                     type="button"
                     onClick={() => {
                       closeInfoPopup();
-                      onManageTemplates();
+                      onManageTemplates('blogs');
                     }}
                     className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:text-teal-900 hover:underline cursor-pointer whitespace-nowrap"
                   >
                     <FileCode2 className="w-3 h-3" />
-                    <span>ヘッダ・フッタ管理</span>
+                    <span>ヘッダ・ブログ管理</span>
                   </button>
+                </div>
+
+                {/* Blog Target Selector (auto-sets Header / Footer / Visibility / Categories) */}
+                <div className="space-y-1">
+                  <label
+                    htmlFor="info-popup-blog-target"
+                    className="flex items-center gap-1 text-[11px] font-semibold text-slate-600"
+                  >
+                    <Globe className="w-3 h-3 text-teal-700" />
+                    <span>投稿先ブログ（選択でヘッダ・フッタ自動セット）</span>
+                  </label>
+                  <select
+                    id="info-popup-blog-target"
+                    value={selectedBlogId}
+                    onChange={(e) => handleSelectBlogTarget(e.target.value)}
+                    className="w-full px-2.5 py-2 text-xs font-semibold bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
+                  >
+                    <option value="">選択しない（コピーのみ）</option>
+                    {sortedBlogTargets.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}（{b.blogId}）
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5">
@@ -1178,27 +1296,181 @@ export default function ScenarioListView({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => void handleCopyFullText()}
-                  className={`w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
-                    copiedFullText
-                      ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                      : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100'
-                  }`}
-                >
-                  {copiedFullText ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-emerald-700" />
-                      <span>コピー完了</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>全文コピー</span>
-                    </>
+                {/* Publish options when a blog is selected */}
+                {selectedBlogId && (
+                  <div className="pt-1 space-y-2.5 border-t border-slate-200">
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="info-popup-visibility"
+                          className="block text-[11px] font-semibold text-slate-600"
+                        >
+                          公開設定
+                        </label>
+                        <select
+                          id="info-popup-visibility"
+                          value={publishVisibility}
+                          onChange={(e) => setPublishVisibility(e.target.value as BlogVisibility)}
+                          className="w-full px-2.5 py-2 text-xs font-semibold bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
+                        >
+                          <option value="draft">下書き保存</option>
+                          <option value="publish">公開投稿</option>
+                        </select>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="info-popup-categories"
+                          className="block text-[11px] font-semibold text-slate-600"
+                        >
+                          カテゴリ（カンマ区切り）
+                        </label>
+                        <input
+                          id="info-popup-categories"
+                          type="text"
+                          value={publishCategories}
+                          onChange={(e) => setPublishCategories(e.target.value)}
+                          placeholder="任意"
+                          className="w-full px-2.5 py-2 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={useScheduledPublish}
+                          onChange={(e) => setUseScheduledPublish(e.target.checked)}
+                          className="w-3.5 h-3.5 accent-teal-700 cursor-pointer"
+                        />
+                        <CalendarClock className="w-3.5 h-3.5 text-teal-700" />
+                        <span>日時を指定して予約投稿する</span>
+                      </label>
+
+                      {useScheduledPublish && (
+                        <input
+                          type="datetime-local"
+                          value={scheduledDateTimeInput}
+                          onChange={(e) => setScheduledDateTimeInput(e.target.value)}
+                          aria-label="予約投稿日時"
+                          className="w-full px-2.5 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
+                        />
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Copy & Publish CTA Row */}
+                <div className={selectedBlogId ? 'grid grid-cols-2 gap-2' : ''}>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyFullText()}
+                    className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                      copiedFullText
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                        : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    {copiedFullText ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-700" />
+                        <span>コピー完了</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>全文コピー</span>
+                      </>
+                    )}
+                  </button>
+
+                  {selectedBlogId && (
+                    <button
+                      type="button"
+                      disabled={
+                        isSubmittingPublish ||
+                        (useScheduledPublish && !scheduledDateTimeInput)
+                      }
+                      onClick={() => void handlePublishSubmit()}
+                      className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white rounded-lg transition-colors cursor-pointer disabled:bg-slate-300 disabled:text-slate-500 ${
+                        publishVisibility === 'publish'
+                          ? 'bg-teal-700 hover:bg-teal-800'
+                          : 'bg-slate-800 hover:bg-slate-900'
+                      }`}
+                    >
+                      {isSubmittingPublish ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : useScheduledPublish ? (
+                        <CalendarClock className="w-3.5 h-3.5" />
+                      ) : (
+                        <Send className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {isSubmittingPublish
+                          ? '送信中...'
+                          : useScheduledPublish
+                            ? '予約投稿する'
+                            : publishVisibility === 'publish'
+                              ? '公開投稿'
+                              : '下書き投稿'}
+                      </span>
+                    </button>
                   )}
-                </button>
+                </div>
+
+                {/* Recent Publish Jobs for this Scenario */}
+                {infoDraftPublishJobs.length > 0 && (
+                  <div className="pt-2 border-t border-slate-200 space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-slate-500">
+                      <span>最近の投稿履歴</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeInfoPopup();
+                          onManageTemplates('publish-jobs');
+                        }}
+                        className="text-teal-700 hover:underline font-medium cursor-pointer"
+                      >
+                        すべて見る
+                      </button>
+                    </div>
+                    {infoDraftPublishJobs.map((job) => (
+                      <div
+                        key={job.id}
+                        className="text-[11px] flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-md px-2 py-1"
+                      >
+                        <span className="truncate text-slate-700">
+                          <strong>{job.blogName}</strong> ·{' '}
+                          {job.status === 'done'
+                            ? job.visibility === 'publish'
+                              ? '公開済み'
+                              : '下書き済み'
+                            : job.status === 'queued'
+                              ? job.scheduledAt
+                                ? `予約 ${formatFullDateTime(job.scheduledAt)}`
+                                : '投稿待ち'
+                              : job.status === 'publishing'
+                                ? '投稿中'
+                                : job.status === 'failed'
+                                  ? '失敗'
+                                  : '取消'}
+                        </span>
+                        {job.publishedUrl && (
+                          <a
+                            href={job.publishedUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-0.5 text-teal-700 hover:underline font-semibold shrink-0"
+                          >
+                            <span>開く</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 
