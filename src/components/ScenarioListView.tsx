@@ -1277,7 +1277,7 @@ export default function ScenarioListView({
                     再生:{' '}
                     {popupPlaybackScope === 'scenario'
                       ? effectiveAvantSec > 0
-                        ? `?avant=${effectiveAvantSec}`
+                        ? `?mode=cinema&avant=${effectiveAvantSec}`
                         : '通常再生（パラメータなし）'
                       : popupPlaybackScope === 'ending'
                         ? `?mode=ending&duration=${parsedPopupDuration}${tmpQuerySuffix}`
@@ -1303,7 +1303,9 @@ export default function ScenarioListView({
                       const targetId = infoDraft.id;
                       const mode: PlayerPlaybackMode =
                         popupPlaybackScope === 'scenario'
-                          ? 'standard'
+                          ? effectiveAvantSec > 0
+                            ? 'cinema'
+                            : 'standard'
                           : popupPlaybackScope;
                       const durationSec = parsedPopupDuration;
                       const tempo = parsedPopupTempo;
