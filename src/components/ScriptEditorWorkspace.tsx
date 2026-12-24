@@ -108,12 +108,14 @@ export default function ScriptEditorWorkspace({
     draft.recordResolution
   );
   const [selectedRecordFps, setSelectedRecordFps] = useState<RecordFps>(30);
+  const [selectedRecordAvantSec, setSelectedRecordAvantSec] = useState<0 | 5 | 8 | 15>(0);
 
   useEffect(() => {
     setSelectedRecordMode(draft.recordMode);
     setSelectedRecordDurationInput(String(draft.recordDuration));
     setSelectedRecordResolution(draft.recordResolution);
     setSelectedRecordFps(30);
+    setSelectedRecordAvantSec(0);
   }, [draft.id, draft.recordMode, draft.recordDuration, draft.recordResolution]);
 
   const parsedRecordDuration = useMemo(() => {
@@ -123,11 +125,20 @@ export default function ScriptEditorWorkspace({
   }, [selectedRecordDurationInput]);
 
   const handleQueueWithRecordOptions = (format: RecordFormat) => {
+    const effectiveAvant = selectedRecordMode === 'ending' ? 0 : selectedRecordAvantSec;
+    const avantSuffix = effectiveAvant > 0 ? `&avant=${effectiveAvant}` : '';
+    const queryParams =
+      selectedRecordMode === 'ending'
+        ? `mode=ending&duration=${parsedRecordDuration}`
+        : selectedRecordMode === 'all'
+          ? `mode=all&duration=${parsedRecordDuration}${avantSuffix}`
+          : `mode=cinema${avantSuffix}`;
     onQueueRecording(format, {
       recordMode: selectedRecordMode,
       durationSec: parsedRecordDuration,
       resolution: selectedRecordResolution,
       fps: selectedRecordFps,
+      queryParams,
     });
   };
 
@@ -166,6 +177,24 @@ export default function ScriptEditorWorkspace({
           />
           <span>秒</span>
         </label>
+      )}
+      {selectedRecordMode !== 'ending' && (
+        <select
+          value={String(selectedRecordAvantSec)}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            setSelectedRecordAvantSec(v === 5 || v === 8 || v === 15 ? v : 0);
+          }}
+          disabled={recordOptionsDisabled}
+          aria-label="冒頭アバン秒数"
+          title="冒頭アバン（フラッシュ導入・黒タイトル省略）"
+          className="px-2 py-1 text-xs font-semibold bg-white border border-slate-300 rounded-md text-slate-800 disabled:opacity-60 cursor-pointer"
+        >
+          <option value="0">アバンなし</option>
+          <option value="5">アバン5秒</option>
+          <option value="8">アバン8秒</option>
+          <option value="15">アバン15秒</option>
+        </select>
       )}
       <select
         value={selectedRecordResolution}

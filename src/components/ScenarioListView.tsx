@@ -84,7 +84,7 @@ interface ScenarioListViewProps {
   onPlayDraft: (
     draftId: string,
     mode?: PlayerPlaybackMode,
-    options?: { endingDurationSec?: number; endingTempo?: number }
+    options?: { endingDurationSec?: number; endingTempo?: number; avantDurationSec?: number }
   ) => void;
   onOpenDraft: (draftId: string) => void;
   onQueueRecording: (
@@ -146,6 +146,7 @@ export default function ScenarioListView({
   const [popupTempoInput, setPopupTempoInput] = useState<string>('');
   const [popupResolution, setPopupResolution] = useState<RecordResolution>('1080p');
   const [popupFps, setPopupFps] = useState<RecordFps>(30);
+  const [popupAvantSec, setPopupAvantSec] = useState<0 | 5 | 8 | 15>(0);
   const [selectedHeaderId, setSelectedHeaderId] = useState<string>('');
   const [selectedFooterId, setSelectedFooterId] = useState<string>('');
   const [copiedFullText, setCopiedFullText] = useState<boolean>(false);
@@ -191,6 +192,8 @@ export default function ScenarioListView({
   }, [popupTempoInput]);
 
   const tmpQuerySuffix = parsedPopupTempo !== undefined ? `&tmp=${parsedPopupTempo}` : '';
+  const effectiveAvantSec = popupPlaybackScope === 'ending' ? 0 : popupAvantSec;
+  const avantQuerySuffix = effectiveAvantSec > 0 ? `&avant=${effectiveAvantSec}` : '';
 
   const headerTemplates = useMemo(
     () =>
@@ -389,6 +392,7 @@ export default function ScenarioListView({
     setPopupTempoInput('');
     setPopupResolution(target?.recordResolution === '4k' ? '4k' : '1080p');
     setPopupFps(30);
+    setPopupAvantSec(0);
     setSelectedHeaderId('');
     setSelectedFooterId('');
     setCopiedFullText(false);
@@ -1242,6 +1246,29 @@ export default function ScenarioListView({
                       </select>
                     </div>
                   </div>
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="info-popup-avant"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      冒頭アバン（フラッシュ導入・黒タイトル省略）
+                    </label>
+                    <select
+                      id="info-popup-avant"
+                      disabled={popupPlaybackScope === 'ending'}
+                      value={String(effectiveAvantSec)}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        setPopupAvantSec(v === 5 || v === 8 || v === 15 ? v : 0);
+                      }}
+                      className="w-full px-3 py-2 text-sm font-semibold bg-white border border-slate-300 rounded-lg text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 focus:border-teal-700 cursor-pointer"
+                    >
+                      <option value="0">なし（通常開始）</option>
+                      <option value="5">5秒アバン（ショート動画おすすめ）</option>
+                      <option value="8">8秒アバン（クレジットなし）</option>
+                      <option value="15">15秒ティザー導入</option>
+                    </select>
+                  </div>
                 </div>
 
                 {/* Parameter Preview */}
@@ -1249,18 +1276,20 @@ export default function ScenarioListView({
                   <div className="truncate">
                     再生:{' '}
                     {popupPlaybackScope === 'scenario'
-                      ? '通常再生（パラメータなし）'
+                      ? effectiveAvantSec > 0
+                        ? `?avant=${effectiveAvantSec}`
+                        : '通常再生（パラメータなし）'
                       : popupPlaybackScope === 'ending'
                         ? `?mode=ending&duration=${parsedPopupDuration}${tmpQuerySuffix}`
-                        : `?mode=all&duration=${parsedPopupDuration}${tmpQuerySuffix}`}
+                        : `?mode=all&duration=${parsedPopupDuration}${tmpQuerySuffix}${avantQuerySuffix}`}
                   </div>
                   <div className="truncate">
                     録画:{' '}
                     {popupPlaybackScope === 'scenario'
-                      ? '?mode=cinema'
+                      ? `?mode=cinema${avantQuerySuffix}`
                       : popupPlaybackScope === 'ending'
                         ? `?mode=ending&duration=${parsedPopupDuration}${tmpQuerySuffix}`
-                        : `?mode=all&duration=${parsedPopupDuration}${tmpQuerySuffix}`}
+                        : `?mode=all&duration=${parsedPopupDuration}${tmpQuerySuffix}${avantQuerySuffix}`}
                     {' · '}
                     {popupResolution === '4k' ? '4K' : '1080p'} / {popupFps}fps
                   </div>
@@ -1278,10 +1307,12 @@ export default function ScenarioListView({
                           : popupPlaybackScope;
                       const durationSec = parsedPopupDuration;
                       const tempo = parsedPopupTempo;
+                      const avantSec = effectiveAvantSec > 0 ? effectiveAvantSec : undefined;
                       closeInfoPopup();
                       onPlayDraft(targetId, mode, {
                         endingDurationSec: durationSec,
                         endingTempo: tempo,
+                        avantDurationSec: avantSec,
                       });
                     }}
                     className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
@@ -1305,8 +1336,8 @@ export default function ScenarioListView({
                         recordMode === 'ending'
                           ? `mode=ending&duration=${parsedPopupDuration}${tmpQuerySuffix}`
                           : recordMode === 'all'
-                            ? `mode=all&duration=${parsedPopupDuration}${tmpQuerySuffix}`
-                            : 'mode=cinema';
+                            ? `mode=all&duration=${parsedPopupDuration}${tmpQuerySuffix}${avantQuerySuffix}`
+                            : `mode=cinema${avantQuerySuffix}`;
                       onQueueRecording(infoDraft.id, format, {
                         recordMode,
                         playbackScope: popupPlaybackScope,

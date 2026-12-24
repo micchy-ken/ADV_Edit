@@ -16,6 +16,7 @@ interface ProductionPreviewModalProps {
   playbackMode?: PlayerPlaybackMode;
   endingDurationSec?: number;
   endingTempo?: number;
+  avantDurationSec?: number;
   onChangePlaybackMode?: (mode: PlayerPlaybackMode) => void;
   previewLabel?: string;
   onPlayFromBeginning?: () => void;
@@ -30,6 +31,7 @@ export default function ProductionPreviewModal({
   playbackMode = 'standard',
   endingDurationSec = 30,
   endingTempo,
+  avantDurationSec,
   onChangePlaybackMode,
   previewLabel,
   onPlayFromBeginning,
@@ -44,14 +46,23 @@ export default function ProductionPreviewModal({
     const targetWindow = iframeRef.current?.contentWindow;
     if (!targetWindow) return;
 
+    const normalizedAvant =
+      playbackMode !== 'ending' &&
+      typeof avantDurationSec === 'number' &&
+      Number.isFinite(avantDurationSec) &&
+      avantDurationSec > 0
+        ? Math.max(5, Math.min(15, Math.round(avantDurationSec)))
+        : undefined;
+
     targetWindow.postMessage(
       {
         action: 'play-scenario',
         content,
+        ...(normalizedAvant !== undefined ? { avant: normalizedAvant } : {}),
       },
       playerTarget.playerOrigin
     );
-  }, [content, playerTarget.playerOrigin]);
+  }, [content, playbackMode, avantDurationSec, playerTarget.playerOrigin]);
 
   // Close on Escape key
   useEffect(() => {
@@ -69,7 +80,16 @@ export default function ProductionPreviewModal({
     if (isOpen) {
       setIsReady(false);
     }
-  }, [isOpen, reloadSeed, playerTarget.id, playbackMode, endingDurationSec, endingTempo, previewLabel]);
+  }, [
+    isOpen,
+    reloadSeed,
+    playerTarget.id,
+    playbackMode,
+    endingDurationSec,
+    endingTempo,
+    avantDurationSec,
+    previewLabel,
+  ]);
 
   if (!isOpen) return null;
 
@@ -84,24 +104,36 @@ export default function ProductionPreviewModal({
     typeof endingTempo === 'number' && Number.isFinite(endingTempo) && endingTempo > 0
       ? Math.max(1, Math.min(999, Math.round(endingTempo)))
       : undefined;
+  const normalizedAvant =
+    !isEnding &&
+    typeof avantDurationSec === 'number' &&
+    Number.isFinite(avantDurationSec) &&
+    avantDurationSec > 0
+      ? Math.max(5, Math.min(15, Math.round(avantDurationSec)))
+      : undefined;
   const tmpQueryPart = normalizedTempo !== undefined ? `&tmp=${normalizedTempo}` : '';
+  const avantQueryPart = normalizedAvant !== undefined ? `&avant=${normalizedAvant}` : '';
   const scopeParam = isPartial ? 'partial' : 'full';
   const modeQueryPrefix = isCinema
-    ? 'mode=cinema&'
+    ? `mode=cinema${avantQueryPart}&`
     : isEnding
       ? `mode=ending&duration=${normalizedDuration}${tmpQueryPart}&`
       : isAll
-        ? `mode=all&duration=${normalizedDuration}${tmpQueryPart}&`
-        : '';
-  const iframeKey = `${playerTarget.id}-${playbackMode}-${normalizedDuration}-${normalizedTempo ?? 'none'}-${scopeParam}-${reloadSeed}`;
+        ? `mode=all&duration=${normalizedDuration}${tmpQueryPart}${avantQueryPart}&`
+        : normalizedAvant !== undefined
+          ? `avant=${normalizedAvant}&`
+          : '';
+  const iframeKey = `${playerTarget.id}-${playbackMode}-${normalizedDuration}-${normalizedTempo ?? 'none'}-${normalizedAvant ?? 'none'}-${scopeParam}-${reloadSeed}`;
   const iframeSrc = `${playerTarget.playerUrl}?${modeQueryPrefix}content=&preview_ts=${reloadSeed}&scope=${scopeParam}`;
   const externalPlayerHref = isCinema
-    ? `${playerTarget.playerUrl}?mode=cinema`
+    ? `${playerTarget.playerUrl}?mode=cinema${avantQueryPart}`
     : isEnding
       ? `${playerTarget.playerUrl}?mode=ending&duration=${normalizedDuration}${tmpQueryPart}`
       : isAll
-        ? `${playerTarget.playerUrl}?mode=all&duration=${normalizedDuration}${tmpQueryPart}`
-        : playerTarget.playerUrl;
+        ? `${playerTarget.playerUrl}?mode=all&duration=${normalizedDuration}${tmpQueryPart}${avantQueryPart}`
+        : normalizedAvant !== undefined
+          ? `${playerTarget.playerUrl}?avant=${normalizedAvant}`
+          : playerTarget.playerUrl;
 
   const handleIframeLoad = () => {
     // Dispatch immediately and once more after React listener hydration inside iframe

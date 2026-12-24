@@ -82,6 +82,7 @@ interface PreviewSession {
   playbackMode: PlayerPlaybackMode;
   endingDurationSec?: number;
   endingTempo?: number;
+  avantDurationSec?: number;
   contentOverride?: string;
   previewLabel?: string;
 }
@@ -1655,13 +1656,14 @@ export default function App() {
   const handlePlayDraft = (
     draftId: string,
     playbackMode: PlayerPlaybackMode = 'standard',
-    options?: { endingDurationSec?: number; endingTempo?: number }
+    options?: { endingDurationSec?: number; endingTempo?: number; avantDurationSec?: number }
   ) => {
     setPreviewSession({
       draftId,
       playbackMode,
       endingDurationSec: options?.endingDurationSec,
       endingTempo: options?.endingTempo,
+      avantDurationSec: options?.avantDurationSec,
     });
   };
 
@@ -2234,6 +2236,7 @@ export default function App() {
           playbackMode={previewSession.playbackMode}
           endingDurationSec={previewSession.endingDurationSec}
           endingTempo={previewSession.endingTempo}
+          avantDurationSec={previewSession.avantDurationSec}
           onChangePlaybackMode={(nextMode) =>
             setPreviewSession((prev) => (prev ? { ...prev, playbackMode: nextMode } : prev))
           }

@@ -89,6 +89,14 @@ function formatDateTime(iso: string | null | undefined): string {
   }
 }
 
+function parseAvantSecFromParams(params: string | null | undefined): number | null {
+  if (!params) return null;
+  const match = params.match(/(?:^|[?&])avant=(\d+)/i);
+  if (!match) return null;
+  const n = Number(match[1]);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
 function formatModeLabel(job: RecordJob): string {
   if (job.mode === 'ending') {
     return `ED演出 ${job.duration}秒${job.tempo ? ` / ${job.tempo}bpm` : ''}`;
@@ -211,6 +219,11 @@ export default function RecordQueueView({
       <span className="px-2 py-0.5 text-[11px] font-medium rounded-md bg-teal-50 text-teal-800 border border-teal-200 whitespace-nowrap">
         {formatModeLabel(job)}
       </span>
+      {parseAvantSecFromParams(job.params) !== null && (
+        <span className="px-2 py-0.5 text-[11px] font-bold rounded-md bg-violet-50 text-violet-800 border border-violet-200 whitespace-nowrap">
+          アバン {parseAvantSecFromParams(job.params)}秒
+        </span>
+      )}
     </div>
   );
 
