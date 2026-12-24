@@ -17,6 +17,7 @@ import {
   buildPlayerLaunchLinkTag,
   PlayerTargetConfig,
 } from '../services/githubScenarioSync';
+import { resolvePublishJobLink } from '../utils/blogLinks';
 import {
   AlertCircle,
   CalendarClock,
@@ -223,6 +224,12 @@ export default function TemplateManagerView({
       }),
     [blogTargets]
   );
+
+  const blogTargetById = useMemo(() => {
+    const map = new Map<string, BlogTarget>();
+    for (const target of blogTargets) map.set(target.id, target);
+    return map;
+  }, [blogTargets]);
 
   const activePublishCount = useMemo(
     () => publishJobs.filter((j) => j.status === 'queued' || j.status === 'publishing').length,
@@ -1225,6 +1232,10 @@ export default function TemplateManagerView({
             <div className="bg-white border border-slate-200 rounded-xl overflow-hidden divide-y divide-slate-200">
               {publishJobs.map((job) => {
                 const isScheduled = job.status === 'queued' && Boolean(job.scheduledAt);
+                const resolvedLink =
+                  job.status === 'done'
+                    ? resolvePublishJobLink(job, blogTargetById.get(job.blogTargetId))
+                    : null;
                 return (
                   <div
                     key={job.id}
@@ -1294,14 +1305,17 @@ export default function TemplateManagerView({
                         )}
                       </div>
 
-                      {job.publishedUrl && (
+                      {resolvedLink && (
                         <a
-                          href={job.publishedUrl}
+                          href={resolvedLink.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-xs font-medium text-teal-700 hover:text-teal-900 hover:underline break-all"
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700 hover:text-teal-900 hover:underline break-all"
                         >
-                          <span>{job.publishedUrl}</span>
+                          <span>{resolvedLink.label}</span>
+                          {!resolvedLink.isEditUrl && (
+                            <span className="font-normal text-slate-500">({resolvedLink.url})</span>
+                          )}
                           <ExternalLink className="w-3 h-3 shrink-0" />
                         </a>
                       )}

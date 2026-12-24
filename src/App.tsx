@@ -27,6 +27,7 @@ import {
   setStoredPlayerTargetId,
   syncScenariosFromGitHub,
 } from './services/githubScenarioSync';
+import { resolvePublishJobLink } from './utils/blogLinks';
 import {
   buildStarterScript,
   clearStoredAccessKey,
@@ -90,6 +91,7 @@ interface RecordNotice {
   qualitySummary?: string;
   kind?: 'record' | 'publish';
   publishedUrl?: string | null;
+  publishedLinkLabel?: string;
 }
 
 const AUTO_SAVE_DELAY_MS = 1000;
@@ -307,6 +309,9 @@ export default function App() {
         setPublishJobsAvailable(jobsRes.available);
 
         if (jobsRes.available && options?.detectCompletions && publishJobsRef.current.length > 0) {
+          const targetById = new Map<string, BlogTarget>(
+            (targetsRes.available ? targetsRes.targets : []).map((t) => [t.id, t] as const)
+          );
           const prevById = new Map<string, PublishJob>(
             publishJobsRef.current.map((j) => [j.id, j] as const)
           );
@@ -317,6 +322,10 @@ export default function App() {
             const wasActive = prevJob.status === 'queued' || prevJob.status === 'publishing';
             if (wasActive && (nextJob.status === 'done' || nextJob.status === 'failed')) {
               const visLabel = nextJob.visibility === 'publish' ? '公開' : '下書き';
+              const resolvedLink = resolvePublishJobLink(
+                nextJob,
+                targetById.get(nextJob.blogTargetId)
+              );
               newlyFinished.push({
                 id: `pub-${nextJob.id}-${nextJob.finishedAt || Date.now()}`,
                 draftId: nextJob.documentId,
@@ -326,7 +335,8 @@ export default function App() {
                 recordError: nextJob.errorMessage,
                 qualitySummary: `${nextJob.blogName}（${visLabel}）`,
                 kind: 'publish',
-                publishedUrl: nextJob.publishedUrl,
+                publishedUrl: resolvedLink?.url ?? nextJob.publishedUrl,
+                publishedLinkLabel: resolvedLink?.label ?? '記事を開く',
               });
             }
           }
@@ -2091,7 +2101,7 @@ export default function App() {
                     rel="noopener noreferrer"
                     className="inline-block text-[11px] font-semibold text-teal-200 underline hover:text-white truncate max-w-full"
                   >
-                    記事を開く ↗
+                    {notice.publishedLinkLabel || '記事を開く'} ↗
                   </a>
                 )}
                 {notice.status === 'done' && notice.recordFile && (

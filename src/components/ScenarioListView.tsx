@@ -22,6 +22,7 @@ import {
   RecordStatusBadge,
   RecordStatusDetail,
 } from './RecordStatusControls';
+import { resolvePublishJobLink } from '../utils/blogLinks';
 import {
   Archive,
   ArchiveRestore,
@@ -1435,7 +1436,11 @@ export default function ScenarioListView({
                         すべて見る
                       </button>
                     </div>
-                    {infoDraftPublishJobs.map((job) => (
+                    {infoDraftPublishJobs.map((job) => {
+                      const target = blogTargets.find((b) => b.id === job.blogTargetId) ?? null;
+                      const resolvedLink =
+                        job.status === 'done' ? resolvePublishJobLink(job, target) : null;
+                      return (
                       <div
                         key={job.id}
                         className="text-[11px] flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-md px-2 py-1"
@@ -1456,19 +1461,20 @@ export default function ScenarioListView({
                                   ? '失敗'
                                   : '取消'}
                         </span>
-                        {job.publishedUrl && (
+                        {resolvedLink && (
                           <a
-                            href={job.publishedUrl}
+                            href={resolvedLink.url}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-0.5 text-teal-700 hover:underline font-semibold shrink-0"
                           >
-                            <span>開く</span>
+                            <span>{resolvedLink.label}</span>
                             <ExternalLink className="w-3 h-3" />
                           </a>
                         )}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
