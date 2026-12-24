@@ -5,6 +5,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  BgmTrack,
   EnqueueYoutubeUploadInput,
   RecordJob,
   YoutubeChannel,
@@ -22,6 +23,7 @@ import {
   ListVideo,
   Loader2,
   Monitor,
+  Music,
   RefreshCw,
   RotateCcw,
   Smartphone,
@@ -39,6 +41,8 @@ interface RecordQueueViewProps {
   youtubeChannels: YoutubeChannel[];
   youtubeUploadJobs: YoutubeUploadJob[];
   isYoutubeTableAvailable: boolean;
+  bgmTracks: BgmTrack[];
+  isBgmTableAvailable: boolean;
   notificationPermission: NotificationPermission | 'unsupported';
   onRequestNotification: () => void;
   onRefresh: () => void;
@@ -103,6 +107,8 @@ export default function RecordQueueView({
   youtubeChannels,
   youtubeUploadJobs,
   isYoutubeTableAvailable,
+  bgmTracks,
+  isBgmTableAvailable,
   notificationPermission,
   onRequestNotification,
   onRefresh,
@@ -498,6 +504,13 @@ export default function RecordQueueView({
                               </span>
                             )}
 
+                            {uj.bgmFilename && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200 rounded max-w-[160px] truncate">
+                                <Music className="w-2.5 h-2.5 shrink-0" />
+                                <span className="truncate">{uj.bgmFilename.replace(/\.[^.]+$/, '')}</span>
+                              </span>
+                            )}
+
                             {uj.thumbnailApplied && (
                               <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-teal-50 text-teal-800 border border-teal-200 rounded">
                                 サムネ済
@@ -623,6 +636,9 @@ export default function RecordQueueView({
           job={youtubeModalJob}
           channels={youtubeChannels}
           isYoutubeTableAvailable={isYoutubeTableAvailable}
+          bgmTracks={bgmTracks}
+          isBgmTableAvailable={isBgmTableAvailable}
+          onRefreshBgmTracks={onRefresh}
           onClose={() => setYoutubeModalJob(null)}
           onOpenYoutubeSettings={onOpenYoutubeSettings}
           onSubmit={onUploadToYoutube}

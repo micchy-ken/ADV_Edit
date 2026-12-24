@@ -407,6 +407,8 @@ export interface YoutubeUploadJobRecord {
   publish_at?: string | null;
   made_for_kids?: boolean | null;
   use_eyecatch_thumbnail?: boolean | null;
+  bgm_filename?: string | null;
+  bgm_volume?: number | null;
   status?: YoutubeUploadJobStatus | string | null;
   youtube_video_id?: string | null;
   youtube_url?: string | null;
@@ -433,6 +435,8 @@ export interface YoutubeUploadJob {
   publishAt: string | null;
   madeForKids: boolean;
   useEyecatchThumbnail: boolean;
+  bgmFilename: string | null;
+  bgmVolume: number;
   status: YoutubeUploadJobStatus;
   youtubeVideoId: string | null;
   youtubeUrl: string | null;
@@ -458,4 +462,25 @@ export interface EnqueueYoutubeUploadInput {
   publishAt: string | null;
   madeForKids: boolean;
   useEyecatchThumbnail: boolean;
+  bgmFilename?: string | null;
+  bgmVolume?: number;
+}
+
+/**
+ * Raw row schema returned by PostgREST `bgm_tracks` table (synced from NAS adv-bgm folder).
+ */
+export interface BgmTrackRecord {
+  filename: string;
+  label?: string | null;
+  duration_sec?: number | null;
+  size_bytes?: number | null;
+  updated_at: string;
+}
+
+export interface BgmTrack {
+  filename: string;
+  label: string;
+  durationSec: number | null;
+  sizeBytes: number | null;
+  updatedAt: string;
 }

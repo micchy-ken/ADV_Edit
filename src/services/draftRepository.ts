@@ -4,6 +4,8 @@
  */
 
 import {
+  BgmTrack,
+  BgmTrackRecord,
   BlogContentMode,
   BlogTarget,
   BlogTargetRecord,
@@ -415,6 +417,14 @@ function mapYoutubeUploadJobRow(row: YoutubeUploadJobRecord): YoutubeUploadJob {
       typeof row.publish_at === 'string' && row.publish_at.trim() ? row.publish_at : null,
     madeForKids: Boolean(row.made_for_kids),
     useEyecatchThumbnail: row.use_eyecatch_thumbnail !== false,
+    bgmFilename:
+      typeof row.bgm_filename === 'string' && row.bgm_filename.trim()
+        ? row.bgm_filename.trim()
+        : null,
+    bgmVolume:
+      typeof row.bgm_volume === 'number' && Number.isFinite(row.bgm_volume)
+        ? Math.max(5, Math.min(100, Math.round(row.bgm_volume)))
+        : 50,
     status: normalizeYoutubeUploadStatus(row.status),
     youtubeVideoId:
       typeof row.youtube_video_id === 'string' && row.youtube_video_id.trim()
@@ -1343,26 +1353,36 @@ class PostgrestDraftRepository {
       assertValidDocumentId(input.recordJobId);
     }
 
+    const body: Record<string, unknown> = {
+      record_job_id: input.recordJobId || null,
+      document_id: input.documentId.trim(),
+      youtube_channel_id: input.youtubeChannelId.trim(),
+      channel_name: input.channelName.trim() || 'YouTube',
+      video_filename: input.videoFilename.trim(),
+      video_format: input.videoFormat,
+      title: input.title.trim().slice(0, 100) || '無題',
+      description: input.description,
+      tags: input.tags.trim(),
+      category_id: input.categoryId.trim() || '24',
+      visibility: input.visibility,
+      publish_at: input.publishAt || null,
+      made_for_kids: Boolean(input.madeForKids),
+      use_eyecatch_thumbnail: Boolean(input.useEyecatchThumbnail),
+      status: 'queued',
+    };
+    if (input.bgmFilename && input.bgmFilename.trim()) {
+      body.bgm_filename = input.bgmFilename.trim();
+      const vol =
+        typeof input.bgmVolume === 'number' && Number.isFinite(input.bgmVolume)
+          ? Math.max(5, Math.min(100, Math.round(input.bgmVolume)))
+          : 50;
+      body.bgm_volume = vol;
+    }
+
     const res = await postgrestFetch('/youtube_upload_jobs', {
       method: 'POST',
       extraHeaders: { Prefer: 'return=representation' },
-      body: {
-        record_job_id: input.recordJobId || null,
-        document_id: input.documentId.trim(),
-        youtube_channel_id: input.youtubeChannelId.trim(),
-        channel_name: input.channelName.trim() || 'YouTube',
-        video_filename: input.videoFilename.trim(),
-        video_format: input.videoFormat,
-        title: input.title.trim().slice(0, 100) || '無題',
-        description: input.description,
-        tags: input.tags.trim(),
-        category_id: input.categoryId.trim() || '24',
-        visibility: input.visibility,
-        publish_at: input.publishAt || null,
-        made_for_kids: Boolean(input.madeForKids),
-        use_eyecatch_thumbnail: Boolean(input.useEyecatchThumbnail),
-        status: 'queued',
-      },
+      body,
     });
     const data = (await res.json()) as YoutubeUploadJobRecord | YoutubeUploadJobRecord[];
     const row = Array.isArray(data) ? data[0] : data;
@@ -1388,6 +1408,43 @@ class PostgrestDraftRepository {
     await postgrestFetch(`/youtube_upload_jobs?id=eq.${encodedId}`, {
       method: 'DELETE',
     });
+  }
+
+  async listBgmTracks(
+    accessKeyOverride?: string
+  ): Promise<{ available: boolean; tracks: BgmTrack[] }> {
+    try {
+      const res = await postgrestFetch('/bgm_tracks?select=*&order=label.asc,filename.asc', {
+        method: 'GET',
+        accessKeyOverride,
+      });
+      const rows = (await res.json()) as BgmTrackRecord[];
+      if (!Array.isArray(rows)) return { available: true, tracks: [] };
+      return {
+        available: true,
+        tracks: rows.map((row) => ({
+          filename: row.filename,
+          label:
+            typeof row.label === 'string' && row.label.trim()
+              ? row.label.trim()
+              : row.filename.replace(/\.[^.]+$/, ''),
+          durationSec:
+            typeof row.duration_sec === 'number' && Number.isFinite(row.duration_sec)
+              ? row.duration_sec
+              : null,
+          sizeBytes:
+            typeof row.size_bytes === 'number' && Number.isFinite(row.size_bytes)
+              ? row.size_bytes
+              : null,
+          updatedAt: row.updated_at,
+        })),
+      };
+    } catch (err: unknown) {
+      if (err instanceof ApiRequestError && err.status === 404) {
+        return { available: false, tracks: [] };
+      }
+      throw err;
+    }
   }
 
   async cancelPublishJob(jobId: string): Promise<void> {

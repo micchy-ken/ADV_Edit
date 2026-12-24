@@ -5,6 +5,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  BgmTrack,
   DocumentEyecatch,
   EnqueueYoutubeUploadInput,
   RecordJob,
@@ -17,9 +18,12 @@ import {
   Image as ImageIcon,
   Loader2,
   Monitor,
+  Music,
+  RefreshCw,
   Settings,
   Smartphone,
   Upload,
+  Volume2,
   X,
   Youtube,
 } from 'lucide-react';
@@ -38,9 +42,20 @@ interface YoutubeUploadModalProps {
   job: RecordJob;
   channels: YoutubeChannel[];
   isYoutubeTableAvailable: boolean;
+  bgmTracks: BgmTrack[];
+  isBgmTableAvailable: boolean;
+  onRefreshBgmTracks: () => void;
   onClose: () => void;
   onOpenYoutubeSettings: () => void;
   onSubmit: (input: EnqueueYoutubeUploadInput) => Promise<boolean>;
+}
+
+function formatTrackDuration(sec: number | null | undefined): string {
+  if (sec === null || sec === undefined || !Number.isFinite(sec) || sec <= 0) return '';
+  const total = Math.round(sec);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
 }
 
 function getDefaultScheduleInput(): string {
@@ -58,6 +73,9 @@ export default function YoutubeUploadModal({
   job,
   channels,
   isYoutubeTableAvailable,
+  bgmTracks,
+  isBgmTableAvailable,
+  onRefreshBgmTracks,
   onClose,
   onOpenYoutubeSettings,
   onSubmit,
@@ -96,6 +114,8 @@ export default function YoutubeUploadModal({
     initialChannel?.defaultMadeForKids || false
   );
   const [useEyecatchThumbnail, setUseEyecatchThumbnail] = useState<boolean>(true);
+  const [selectedBgmFilename, setSelectedBgmFilename] = useState<string>('');
+  const [bgmVolume, setBgmVolume] = useState<number>(50);
   const [eyecatch, setEyecatch] = useState<DocumentEyecatch | null>(null);
   const [isLoadingEyecatch, setIsLoadingEyecatch] = useState<boolean>(true);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -182,6 +202,8 @@ export default function YoutubeUploadModal({
         publishAt: publishAtIso,
         madeForKids,
         useEyecatchThumbnail: Boolean(eyecatch && useEyecatchThumbnail),
+        bgmFilename: selectedBgmFilename || null,
+        bgmVolume,
       });
       if (ok) onClose();
     } finally {
@@ -416,6 +438,83 @@ export default function YoutubeUploadModal({
                     </p>
                   )}
                 </div>
+              </div>
+
+              {/* BGM Selection (muxed losslessly on NAS before upload) */}
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="yt-bgm-select"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700"
+                  >
+                    <Music className="w-3.5 h-3.5 text-teal-700" />
+                    <span>BGM（NAS `adv-bgm` フォルダから無劣化合成）</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={onRefreshBgmTracks}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:underline cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>曲リスト更新</span>
+                  </button>
+                </div>
+
+                {!isBgmTableAvailable ? (
+                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                    PostgreSQL に <code className="font-mono">youtube_bgm.sql</code> を適用すると BGM 合成が利用できます。
+                  </p>
+                ) : bgmTracks.length === 0 ? (
+                  <p className="text-[11px] text-slate-500">
+                    曲が見つかりません。NAS の <code className="font-mono bg-slate-200/70 px-1 rounded">adv-bgm</code> フォルダに MP3 / WAV / M4A を置くと自動でここに並びます（最大1分ほどで反映）。
+                  </p>
+                ) : (
+                  <>
+                    <select
+                      id="yt-bgm-select"
+                      value={selectedBgmFilename}
+                      onChange={(e) => setSelectedBgmFilename(e.target.value)}
+                      className="w-full px-3 py-2 text-xs sm:text-sm font-medium bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
+                    >
+                      <option value="">なし（無音のままアップロード）</option>
+                      {bgmTracks.map((track) => {
+                        const dur = formatTrackDuration(track.durationSec);
+                        return (
+                          <option key={track.filename} value={track.filename}>
+                            {track.label}
+                            {dur ? ` (${dur})` : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+
+                    {selectedBgmFilename && (
+                      <div className="space-y-1 pt-0.5">
+                        <div className="flex items-center justify-between text-[11px] text-slate-600">
+                          <span className="inline-flex items-center gap-1 font-semibold">
+                            <Volume2 className="w-3.5 h-3.5 text-teal-700" />
+                            <span>BGM 音量</span>
+                          </span>
+                          <span className="font-mono font-bold text-slate-800 tabular-nums">
+                            {bgmVolume}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={10}
+                          max={100}
+                          step={5}
+                          value={bgmVolume}
+                          onChange={(e) => setBgmVolume(Number(e.target.value))}
+                          className="w-full accent-teal-700 cursor-pointer"
+                        />
+                        <p className="text-[10px] text-slate-500">
+                          ※動画尺に合わせて自動ループ＋冒頭フェードイン＆終了3秒フェードアウトで映像無劣化合成されます
+                        </p>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
 
               {/* Thumbnail (Scenario Eyecatch) */}

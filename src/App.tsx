@@ -6,6 +6,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AssetSyncState,
+  BgmTrack,
   BlogTarget,
   BlogVisibility,
   EditorDraft,
@@ -175,6 +176,8 @@ export default function App() {
   const [youtubeChannelsAvailable, setYoutubeChannelsAvailable] = useState<boolean>(false);
   const [youtubeUploadJobs, setYoutubeUploadJobs] = useState<YoutubeUploadJob[]>([]);
   const [youtubeJobsAvailable, setYoutubeJobsAvailable] = useState<boolean>(false);
+  const [bgmTracks, setBgmTracks] = useState<BgmTrack[]>([]);
+  const [bgmTracksAvailable, setBgmTracksAvailable] = useState<boolean>(false);
   const [blogError, setBlogError] = useState<string | null>(null);
   const [isPollingRecordStatus, setIsPollingRecordStatus] = useState<boolean>(false);
   const [notificationPermission, setNotificationPermission] = useState<
@@ -315,11 +318,12 @@ export default function App() {
     async (options?: { accessKeyOverride?: string; detectCompletions?: boolean }) => {
       setBlogError(null);
       try {
-        const [targetsRes, jobsRes, ytChRes, ytJobsRes] = await Promise.all([
+        const [targetsRes, jobsRes, ytChRes, ytJobsRes, bgmRes] = await Promise.all([
           draftRepository.listBlogTargets(options?.accessKeyOverride),
           draftRepository.listPublishJobs(100, options?.accessKeyOverride),
           draftRepository.listYoutubeChannels(options?.accessKeyOverride),
           draftRepository.listYoutubeUploadJobs(100, options?.accessKeyOverride),
+          draftRepository.listBgmTracks(options?.accessKeyOverride),
         ]);
         setBlogTargetsAvailable(targetsRes.available);
         setBlogTargets(targetsRes.available ? targetsRes.targets : []);
@@ -327,6 +331,8 @@ export default function App() {
         setYoutubeChannelsAvailable(ytChRes.available);
         setYoutubeChannels(ytChRes.available ? ytChRes.channels : []);
         setYoutubeJobsAvailable(ytJobsRes.available);
+        setBgmTracksAvailable(bgmRes.available);
+        setBgmTracks(bgmRes.available ? bgmRes.tracks : []);
 
         const newlyFinished: RecordNotice[] = [];
 
@@ -2129,6 +2135,8 @@ export default function App() {
             youtubeChannels={youtubeChannels}
             youtubeUploadJobs={youtubeUploadJobs}
             isYoutubeTableAvailable={youtubeChannelsAvailable && youtubeJobsAvailable}
+            bgmTracks={bgmTracks}
+            isBgmTableAvailable={bgmTracksAvailable}
             notificationPermission={notificationPermission}
             onRequestNotification={handleRequestDesktopNotification}
             onRefresh={() => {
