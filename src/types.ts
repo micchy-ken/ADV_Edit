@@ -288,6 +288,7 @@ export interface PublishJobRecord {
   status?: PublishJobStatus | string | null;
   published_url?: string | null;
   external_post_id?: string | null;
+  eyecatch_url?: string | null;
   error_message?: string | null;
   created_at: string;
   started_at?: string | null;
@@ -307,8 +308,34 @@ export interface PublishJob {
   status: PublishJobStatus;
   publishedUrl: string | null;
   externalPostId: string | null;
+  eyecatchUrl: string | null;
   errorMessage: string | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+}
+
+/**
+ * Raw row schema returned by PostgREST `document_eyecatches` table.
+ */
+export interface DocumentEyecatchRecord {
+  document_id: string;
+  image_data: string;
+  mime_type?: string | null;
+  filename?: string | null;
+  width?: number | null;
+  height?: number | null;
+  size_bytes?: number | null;
+  updated_at: string;
+}
+
+export interface DocumentEyecatch {
+  documentId: string;
+  imageData: string;
+  mimeType: string;
+  filename: string;
+  width: number | null;
+  height: number | null;
+  sizeBytes: number | null;
+  updatedAt: string;
 }

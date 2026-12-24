@@ -1308,6 +1308,8 @@ export default function App() {
     visibility: BlogVisibility;
     categories: string;
     scheduledAt: string | null;
+    eyecatchImageData?: string | null;
+    eyecatchMimeType?: string | null;
   }): Promise<boolean> => {
     setBlogError(null);
     try {

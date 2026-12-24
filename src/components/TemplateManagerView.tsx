@@ -1303,6 +1303,16 @@ export default function TemplateManagerView({
                         {job.categories && (
                           <span className="text-slate-500">カテゴリ: {job.categories}</span>
                         )}
+                        {job.eyecatchUrl && (
+                          <a
+                            href={job.eyecatchUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-2 py-0.5 font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded hover:underline"
+                          >
+                            アイキャッチあり ↗
+                          </a>
+                        )}
                       </div>
 
                       {resolvedLink && (

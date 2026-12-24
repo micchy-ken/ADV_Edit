@@ -8,6 +8,8 @@ import {
   BlogTarget,
   BlogTargetRecord,
   BlogVisibility,
+  DocumentEyecatch,
+  DocumentEyecatchRecord,
   DocumentRecord,
   EditorDraft,
   PublishJob,
@@ -345,6 +347,22 @@ function mapBlogTargetRow(row: BlogTargetRecord): BlogTarget {
   };
 }
 
+export const EYECATCH_MARKER = '<!-- ADV_EYECATCH_IMAGE -->';
+
+function mapDocumentEyecatchRow(row: DocumentEyecatchRecord): DocumentEyecatch {
+  return {
+    documentId: row.document_id,
+    imageData: row.image_data,
+    mimeType: typeof row.mime_type === 'string' && row.mime_type.trim() ? row.mime_type : 'image/jpeg',
+    filename: typeof row.filename === 'string' && row.filename.trim() ? row.filename : 'eyecatch.jpg',
+    width: typeof row.width === 'number' && Number.isFinite(row.width) ? row.width : null,
+    height: typeof row.height === 'number' && Number.isFinite(row.height) ? row.height : null,
+    sizeBytes:
+      typeof row.size_bytes === 'number' && Number.isFinite(row.size_bytes) ? row.size_bytes : null,
+    updatedAt: row.updated_at,
+  };
+}
+
 function mapPublishJobRow(row: PublishJobRecord): PublishJob {
   return {
     id: row.id,
@@ -364,6 +382,8 @@ function mapPublishJobRow(row: PublishJobRecord): PublishJob {
       typeof row.external_post_id === 'string' && row.external_post_id.trim()
         ? row.external_post_id
         : null,
+    eyecatchUrl:
+      typeof row.eyecatch_url === 'string' && row.eyecatch_url.trim() ? row.eyecatch_url : null,
     errorMessage:
       typeof row.error_message === 'string' && row.error_message.trim() ? row.error_message : null,
     createdAt: row.created_at,
@@ -1020,9 +1040,12 @@ class PostgrestDraftRepository {
     limit = 100,
     accessKeyOverride?: string
   ): Promise<{ available: boolean; jobs: PublishJob[] }> {
+    const safeLimit = Math.max(1, Math.min(300, limit));
+    const baseCols =
+      'id,document_id,blog_target_id,blog_name,title,body_content,visibility,categories,scheduled_at,status,published_url,external_post_id,error_message,created_at,started_at,finished_at';
     try {
       const res = await postgrestFetch(
-        `/publish_jobs?select=*&order=created_at.desc&limit=${Math.max(1, Math.min(300, limit))}`,
+        `/publish_jobs?select=${baseCols},eyecatch_url&order=created_at.desc&limit=${safeLimit}`,
         { method: 'GET', accessKeyOverride }
       );
       const rows = (await res.json()) as PublishJobRecord[];
@@ -1031,6 +1054,16 @@ class PostgrestDraftRepository {
     } catch (err: unknown) {
       if (err instanceof ApiRequestError && err.status === 404) {
         return { available: false, jobs: [] };
+      }
+      // Fallback when eyecatch_url column is not yet added via blog_eyecatch.sql
+      if (err instanceof ApiRequestError && err.status === 400) {
+        const res = await postgrestFetch(
+          `/publish_jobs?select=${baseCols}&order=created_at.desc&limit=${safeLimit}`,
+          { method: 'GET', accessKeyOverride }
+        );
+        const rows = (await res.json()) as PublishJobRecord[];
+        if (!Array.isArray(rows)) return { available: true, jobs: [] };
+        return { available: true, jobs: rows.map(mapPublishJobRow) };
       }
       throw err;
     }
@@ -1045,24 +1078,32 @@ class PostgrestDraftRepository {
     visibility: BlogVisibility;
     categories: string;
     scheduledAt: string | null;
+    eyecatchImageData?: string | null;
+    eyecatchMimeType?: string | null;
   }): Promise<PublishJob> {
     assertValidDocumentId(input.documentId);
     assertValidDocumentId(input.blogTargetId);
 
+    const body: Record<string, unknown> = {
+      document_id: input.documentId.trim(),
+      blog_target_id: input.blogTargetId.trim(),
+      blog_name: input.blogName.trim() || 'はてなブログ',
+      title: input.title.trim() || '無題',
+      body_content: input.bodyContent,
+      visibility: input.visibility,
+      categories: input.categories.trim(),
+      scheduled_at: input.scheduledAt || null,
+      status: 'queued',
+    };
+    if (input.eyecatchImageData) {
+      body.eyecatch_image_data = input.eyecatchImageData;
+      body.eyecatch_mime_type = input.eyecatchMimeType || 'image/jpeg';
+    }
+
     const res = await postgrestFetch('/publish_jobs', {
       method: 'POST',
       extraHeaders: { Prefer: 'return=representation' },
-      body: {
-        document_id: input.documentId.trim(),
-        blog_target_id: input.blogTargetId.trim(),
-        blog_name: input.blogName.trim() || 'はてなブログ',
-        title: input.title.trim() || '無題',
-        body_content: input.bodyContent,
-        visibility: input.visibility,
-        categories: input.categories.trim(),
-        scheduled_at: input.scheduledAt || null,
-        status: 'queued',
-      },
+      body,
     });
     const data = (await res.json()) as PublishJobRecord | PublishJobRecord[];
     const row = Array.isArray(data) ? data[0] : data;
@@ -1070,6 +1111,68 @@ class PostgrestDraftRepository {
       throw new ApiRequestError(500, '投稿ジョブの作成レスポンスが空でした。');
     }
     return mapPublishJobRow(row);
+  }
+
+  async getDocumentEyecatch(
+    documentId: string
+  ): Promise<{ available: boolean; eyecatch: DocumentEyecatch | null }> {
+    const encodedId = assertValidDocumentId(documentId);
+    try {
+      const res = await postgrestFetch(`/document_eyecatches?document_id=eq.${encodedId}`, {
+        method: 'GET',
+      });
+      const rows = (await res.json()) as DocumentEyecatchRecord[];
+      if (!Array.isArray(rows) || rows.length === 0) {
+        return { available: true, eyecatch: null };
+      }
+      return { available: true, eyecatch: mapDocumentEyecatchRow(rows[0]) };
+    } catch (err: unknown) {
+      if (err instanceof ApiRequestError && err.status === 404) {
+        return { available: false, eyecatch: null };
+      }
+      throw err;
+    }
+  }
+
+  async saveDocumentEyecatch(input: {
+    documentId: string;
+    imageData: string;
+    mimeType: string;
+    filename: string;
+    width: number;
+    height: number;
+    sizeBytes: number;
+  }): Promise<DocumentEyecatch> {
+    assertValidDocumentId(input.documentId);
+    const res = await postgrestFetch('/document_eyecatches?on_conflict=document_id', {
+      method: 'POST',
+      extraHeaders: {
+        Prefer: 'resolution=merge-duplicates,return=representation',
+      },
+      body: {
+        document_id: input.documentId.trim(),
+        image_data: input.imageData,
+        mime_type: input.mimeType,
+        filename: input.filename,
+        width: input.width,
+        height: input.height,
+        size_bytes: input.sizeBytes,
+        updated_at: new Date().toISOString(),
+      },
+    });
+    const data = (await res.json()) as DocumentEyecatchRecord | DocumentEyecatchRecord[];
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || !row.document_id) {
+      throw new ApiRequestError(500, 'アイキャッチ画像の保存レスポンスが空でした。');
+    }
+    return mapDocumentEyecatchRow(row);
+  }
+
+  async deleteDocumentEyecatch(documentId: string): Promise<void> {
+    const encodedId = assertValidDocumentId(documentId);
+    await postgrestFetch(`/document_eyecatches?document_id=eq.${encodedId}`, {
+      method: 'DELETE',
+    });
   }
 
   async cancelPublishJob(jobId: string): Promise<void> {

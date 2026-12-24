@@ -3,10 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BlogTarget,
   BlogVisibility,
+  DocumentEyecatch,
   EditorDraft,
   PlaybackScope,
   PlayerPlaybackMode,
@@ -23,6 +24,8 @@ import {
   RecordStatusDetail,
 } from './RecordStatusControls';
 import { resolvePublishJobLink } from '../utils/blogLinks';
+import { prepareEyecatchImage } from '../utils/imageResize';
+import { draftRepository, EYECATCH_MARKER } from '../services/draftRepository';
 import {
   Archive,
   ArchiveRestore,
@@ -38,6 +41,7 @@ import {
   Film,
   FolderOpen,
   Globe,
+  Image as ImageIcon,
   Info,
   Loader2,
   Play,
@@ -46,6 +50,7 @@ import {
   Search,
   Send,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 
@@ -73,6 +78,8 @@ interface ScenarioListViewProps {
     visibility: BlogVisibility;
     categories: string;
     scheduledAt: string | null;
+    eyecatchImageData?: string | null;
+    eyecatchMimeType?: string | null;
   }) => Promise<boolean>;
   onPlayDraft: (
     draftId: string,
@@ -148,6 +155,17 @@ export default function ScenarioListView({
   const [useScheduledPublish, setUseScheduledPublish] = useState<boolean>(false);
   const [scheduledDateTimeInput, setScheduledDateTimeInput] = useState<string>('');
   const [isSubmittingPublish, setIsSubmittingPublish] = useState<boolean>(false);
+
+  // Per-scenario eyecatch image state (loaded on demand when detail modal opens)
+  const [eyecatch, setEyecatch] = useState<DocumentEyecatch | null>(null);
+  const [eyecatchTableAvailable, setEyecatchTableAvailable] = useState<boolean>(true);
+  const [isLoadingEyecatch, setIsLoadingEyecatch] = useState<boolean>(false);
+  const [isSavingEyecatch, setIsSavingEyecatch] = useState<boolean>(false);
+  const [eyecatchError, setEyecatchError] = useState<string | null>(null);
+  const [includeEyecatchInPost, setIncludeEyecatchInPost] = useState<boolean>(true);
+  const [isDragOverEyecatch, setIsDragOverEyecatch] = useState<boolean>(false);
+  const eyecatchFileInputRef = useRef<HTMLInputElement | null>(null);
+  const eyecatchLoadSeqRef = useRef(0);
   const [lastArchivedInfo, setLastArchivedInfo] = useState<{
     id: string;
     title: string;
@@ -203,7 +221,7 @@ export default function ScenarioListView({
     [infoDraft, publishJobs]
   );
 
-  const buildCombinedFullText = () => {
+  const buildCombinedFullText = (options?: { includeEyecatchMarker?: boolean }) => {
     if (!infoDraft) return '';
     const headerTpl = headerTemplates.find((t) => t.id === selectedHeaderId);
     const footerTpl = footerTemplates.find((t) => t.id === selectedFooterId);
@@ -212,6 +230,9 @@ export default function ScenarioListView({
     if (headerTpl && headerTpl.content.trim().length > 0) {
       parts.push(headerTpl.content.replace(/\s+$/, ''));
     }
+    if (options?.includeEyecatchMarker) {
+      parts.push(EYECATCH_MARKER);
+    }
     if (infoDraft.content.trim().length > 0) {
       parts.push(infoDraft.content.trim());
     }
@@ -219,6 +240,55 @@ export default function ScenarioListView({
       parts.push(footerTpl.content.replace(/^\s+/, ''));
     }
     return parts.join('\n\n');
+  };
+
+  const handleSelectEyecatchFile = useCallback(
+    async (file: Blob, filename?: string) => {
+      if (!infoDraftId || isSavingEyecatch) return;
+      setEyecatchError(null);
+      setIsSavingEyecatch(true);
+      try {
+        const prepared = await prepareEyecatchImage(file, filename);
+        const saved = await draftRepository.saveDocumentEyecatch({
+          documentId: infoDraftId,
+          imageData: prepared.imageData,
+          mimeType: prepared.mimeType,
+          filename: prepared.filename,
+          width: prepared.width,
+          height: prepared.height,
+          sizeBytes: prepared.sizeBytes,
+        });
+        setEyecatchTableAvailable(true);
+        setEyecatch(saved);
+        setIncludeEyecatchInPost(true);
+      } catch (err: unknown) {
+        const msg =
+          err instanceof Error ? err.message : 'アイキャッチ画像の保存に失敗しました。';
+        setEyecatchError(msg);
+      } finally {
+        setIsSavingEyecatch(false);
+        if (eyecatchFileInputRef.current) {
+          eyecatchFileInputRef.current.value = '';
+        }
+      }
+    },
+    [infoDraftId, isSavingEyecatch]
+  );
+
+  const handleDeleteEyecatch = async () => {
+    if (!infoDraftId || isSavingEyecatch) return;
+    setEyecatchError(null);
+    setIsSavingEyecatch(true);
+    try {
+      await draftRepository.deleteDocumentEyecatch(infoDraftId);
+      setEyecatch(null);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'アイキャッチ画像の削除に失敗しました。';
+      setEyecatchError(msg);
+    } finally {
+      setIsSavingEyecatch(false);
+    }
   };
 
   const handleSelectBlogTarget = (nextBlogId: string) => {
@@ -271,15 +341,18 @@ export default function ScenarioListView({
 
     setIsSubmittingPublish(true);
     try {
+      const attachEyecatch = Boolean(eyecatch && includeEyecatchInPost);
       await onPublishToBlog({
         documentId: infoDraft.id,
         blogTargetId: target.id,
         blogName: target.name,
         title: infoDraft.title,
-        bodyContent: buildCombinedFullText(),
+        bodyContent: buildCombinedFullText({ includeEyecatchMarker: attachEyecatch }),
         visibility: publishVisibility,
         categories: publishCategories,
         scheduledAt: scheduledAtIso,
+        eyecatchImageData: attachEyecatch && eyecatch ? eyecatch.imageData : null,
+        eyecatchMimeType: attachEyecatch && eyecatch ? eyecatch.mimeType : null,
       });
     } finally {
       setIsSubmittingPublish(false);
@@ -287,9 +360,14 @@ export default function ScenarioListView({
   };
 
   const closeInfoPopup = () => {
+    eyecatchLoadSeqRef.current += 1;
     setInfoDraftId(null);
     setConfirmDeleteInPopup(false);
     setCopiedFullText(false);
+    setEyecatch(null);
+    setEyecatchError(null);
+    setIsLoadingEyecatch(false);
+    setIsDragOverEyecatch(false);
   };
 
   const openInfoPopup = (draftId: string) => {
@@ -319,6 +397,30 @@ export default function ScenarioListView({
     setPublishCategories('');
     setUseScheduledPublish(false);
     setScheduledDateTimeInput('');
+
+    // Load scenario's saved eyecatch image on demand
+    const seq = ++eyecatchLoadSeqRef.current;
+    setEyecatch(null);
+    setEyecatchError(null);
+    setIncludeEyecatchInPost(true);
+    setIsLoadingEyecatch(true);
+    void draftRepository
+      .getDocumentEyecatch(draftId)
+      .then((res) => {
+        if (eyecatchLoadSeqRef.current !== seq) return;
+        setEyecatchTableAvailable(res.available);
+        setEyecatch(res.eyecatch);
+      })
+      .catch((err: unknown) => {
+        if (eyecatchLoadSeqRef.current !== seq) return;
+        setEyecatchError(
+          err instanceof Error ? err.message : 'アイキャッチ画像の取得に失敗しました。'
+        );
+      })
+      .finally(() => {
+        if (eyecatchLoadSeqRef.current !== seq) return;
+        setIsLoadingEyecatch(false);
+      });
   };
 
   useEffect(() => {
@@ -328,9 +430,29 @@ export default function ScenarioListView({
         closeInfoPopup();
       }
     };
+    const onPaste = (e: ClipboardEvent) => {
+      if (!eyecatchTableAvailable) return;
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item.type.startsWith('image/')) {
+          const blob = item.getAsFile();
+          if (blob) {
+            e.preventDefault();
+            void handleSelectEyecatchFile(blob, blob.name || 'pasted-eyecatch.jpg');
+            return;
+          }
+        }
+      }
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [infoDraft]);
+    window.addEventListener('paste', onPaste);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('paste', onPaste);
+    };
+  }, [infoDraft, eyecatchTableAvailable, handleSelectEyecatchFile]);
 
   const activeCount = useMemo(
     () => drafts.filter((d) => !d.archived).length,
@@ -1295,6 +1417,156 @@ export default function ScenarioListView({
                       ))}
                     </select>
                   </div>
+                </div>
+
+                {/* Scenario Eyecatch Image (persisted per scenario, inserted right after header) */}
+                <div className="pt-1 space-y-2 border-t border-slate-200">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600">
+                      <ImageIcon className="w-3.5 h-3.5 text-teal-700" />
+                      <span>アイキャッチ画像（シナリオ保存・ヘッダ直後に挿入）</span>
+                    </span>
+                    {eyecatch && (
+                      <span className="text-[10px] text-slate-500 tabular-nums">
+                        {eyecatch.width && eyecatch.height
+                          ? `${eyecatch.width}×${eyecatch.height}`
+                          : ''}
+                        {eyecatch.sizeBytes
+                          ? ` · ${Math.max(1, Math.round(eyecatch.sizeBytes / 1024))} KB`
+                          : ''}
+                      </span>
+                    )}
+                  </div>
+
+                  <input
+                    ref={eyecatchFileInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) {
+                        void handleSelectEyecatchFile(file, file.name);
+                      }
+                    }}
+                  />
+
+                  {!eyecatchTableAvailable ? (
+                    <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2">
+                      PostgreSQL に <code className="font-mono">blog_eyecatch.sql</code> を適用するとシナリオ別のアイキャッチ画像保存が利用できます。
+                    </p>
+                  ) : isLoadingEyecatch ? (
+                    <div className="flex items-center gap-2 text-xs text-slate-500 py-2">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-700" />
+                      <span>アイキャッチ画像を読み込み中...</span>
+                    </div>
+                  ) : eyecatch ? (
+                    <div className="bg-white border border-slate-200 rounded-lg p-2.5 space-y-2">
+                      <div className="flex items-start gap-3">
+                        <img
+                          src={eyecatch.imageData}
+                          alt={infoDraft.title}
+                          className="w-28 h-20 object-cover rounded-md border border-slate-200 bg-slate-100 shrink-0"
+                        />
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <p className="text-[11px] font-medium text-slate-700 truncate">
+                            {eyecatch.filename}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isSavingEyecatch}
+                              onClick={() => eyecatchFileInputRef.current?.click()}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 bg-slate-50 border border-slate-300 rounded hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                            >
+                              {isSavingEyecatch ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Upload className="w-3 h-3" />
+                              )}
+                              <span>変更</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSavingEyecatch}
+                              onClick={() => void handleDeleteEyecatch()}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-red-700 bg-white border border-red-200 rounded hover:bg-red-50 disabled:opacity-50 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>削除</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      {selectedBlogId && (
+                        <label className="flex items-center gap-2 text-[11px] font-semibold text-slate-700 cursor-pointer pt-1 border-t border-slate-100">
+                          <input
+                            type="checkbox"
+                            checked={includeEyecatchInPost}
+                            onChange={(e) => setIncludeEyecatchInPost(e.target.checked)}
+                            className="rounded border-slate-300 text-teal-700 focus:ring-teal-700"
+                          />
+                          <span>この投稿にアイキャッチ画像を添付する（ヘッダ直後）</span>
+                        </label>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => {
+                        if (!isSavingEyecatch) eyecatchFileInputRef.current?.click();
+                      }}
+                      onKeyDown={(e) => {
+                        if ((e.key === 'Enter' || e.key === ' ') && !isSavingEyecatch) {
+                          e.preventDefault();
+                          eyecatchFileInputRef.current?.click();
+                        }
+                      }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setIsDragOverEyecatch(true);
+                      }}
+                      onDragLeave={() => setIsDragOverEyecatch(false)}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setIsDragOverEyecatch(false);
+                        const file = e.dataTransfer.files?.[0];
+                        if (file && file.type.startsWith('image/')) {
+                          void handleSelectEyecatchFile(file, file.name);
+                        }
+                      }}
+                      className={`px-3 py-3 rounded-lg border-2 border-dashed text-center transition-colors cursor-pointer ${
+                        isDragOverEyecatch
+                          ? 'border-teal-600 bg-teal-50/70 text-teal-900'
+                          : 'border-slate-300 bg-white hover:border-teal-500 hover:bg-teal-50/30 text-slate-600'
+                      }`}
+                    >
+                      {isSavingEyecatch ? (
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-800">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>リサイズ・保存中...</span>
+                        </span>
+                      ) : (
+                        <div className="space-y-0.5">
+                          <p className="text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5">
+                            <Upload className="w-3.5 h-3.5 text-teal-700" />
+                            <span>クリックで選択 / ドロップ / Ctrl+V で貼り付け</span>
+                          </p>
+                          <p className="text-[10px] text-slate-500">
+                            最大 1280px の JPEG に自動軽量化してシナリオへ保存されます
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {eyecatchError && (
+                    <p className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded-md px-2.5 py-1.5">
+                      {eyecatchError}
+                    </p>
+                  )}
                 </div>
 
                 {/* Publish options when a blog is selected */}
