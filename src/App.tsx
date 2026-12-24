@@ -13,6 +13,8 @@ import {
   RecordQueueOptions,
   SaveStatus,
   ScenarioConfig,
+  ScriptTemplate,
+  ScriptTemplateKind,
 } from './types';
 import {
   getPlayerTargetConfig,
@@ -35,6 +37,7 @@ import AssetPicker from './components/AssetPicker';
 import ScenarioListView from './components/ScenarioListView';
 import ScriptEditorWorkspace, { PreviewOverride } from './components/ScriptEditorWorkspace';
 import RecordQueueView, { formatDurationJapanese } from './components/RecordQueueView';
+import TemplateManagerView from './components/TemplateManagerView';
 import ProductionPreviewModal from './components/ProductionPreviewModal';
 import {
   AlertCircle,
@@ -42,6 +45,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  FileCode2,
   FileText,
   Film,
   KeyRound,
@@ -54,7 +58,7 @@ import {
   X,
 } from 'lucide-react';
 
-type AppView = 'picker' | 'list' | 'editor' | 'queue';
+type AppView = 'picker' | 'list' | 'editor' | 'queue' | 'templates';
 
 interface PendingSavePayload {
   id: string;
@@ -146,6 +150,10 @@ export default function App() {
   const [recordJobsAvailable, setRecordJobsAvailable] = useState<boolean>(false);
   const [isLoadingRecordJobs, setIsLoadingRecordJobs] = useState<boolean>(false);
   const [recordJobsError, setRecordJobsError] = useState<string | null>(null);
+  const [templates, setTemplates] = useState<ScriptTemplate[]>([]);
+  const [templatesAvailable, setTemplatesAvailable] = useState<boolean>(false);
+  const [isLoadingTemplates, setIsLoadingTemplates] = useState<boolean>(false);
+  const [templatesError, setTemplatesError] = useState<string | null>(null);
   const [isPollingRecordStatus, setIsPollingRecordStatus] = useState<boolean>(false);
   const [notificationPermission, setNotificationPermission] = useState<
     NotificationPermission | 'unsupported'
@@ -233,6 +241,32 @@ export default function App() {
       // Ignore permission prompt errors
     }
   }, []);
+
+  const loadTemplates = useCallback(
+    async (accessKeyOverride?: string) => {
+      setIsLoadingTemplates(true);
+      setTemplatesError(null);
+      try {
+        const result = await draftRepository.listTemplates(accessKeyOverride);
+        setTemplatesAvailable(result.available);
+        setTemplates(result.available ? result.templates : []);
+        return result;
+      } catch (err: unknown) {
+        if (err instanceof UnauthorizedError) {
+          if (accessKeyOverride) throw err;
+          triggerUnauthorizedPrompt(err.message);
+          return null;
+        }
+        const msg =
+          err instanceof Error ? err.message : 'ヘッダ・フッタの取得に失敗しました。';
+        setTemplatesError(msg);
+        return null;
+      } finally {
+        setIsLoadingTemplates(false);
+      }
+    },
+    [triggerUnauthorizedPrompt]
+  );
 
   const loadRecordJobs = useCallback(
     async (options?: { accessKeyOverride?: string; detectCompletions?: boolean }) => {
@@ -607,8 +641,9 @@ export default function App() {
     if (hasAccessKey) {
       loadDocuments();
       loadRecordJobs();
+      loadTemplates();
     }
-  }, [hasAccessKey, loadDocuments, loadRecordJobs]);
+  }, [hasAccessKey, loadDocuments, loadRecordJobs, loadTemplates]);
 
   // Automatically poll PostgREST while any recording is queued/running or when viewing the queue
   useEffect(() => {
@@ -1016,6 +1051,74 @@ export default function App() {
     });
   };
 
+  const handleCreateTemplate = async (input: {
+    kind: ScriptTemplateKind;
+    name: string;
+    content: string;
+    sortOrder: number;
+  }): Promise<boolean> => {
+    setTemplatesError(null);
+    try {
+      const created = await draftRepository.createTemplate(input);
+      setTemplates((prev) => [...prev, created]);
+      showSyncNotice(
+        'success',
+        `${input.kind === 'header' ? 'ヘッダ' : 'フッタ'}「${created.name}」を保存しました`
+      );
+      return true;
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        setTemplatesError(
+          err instanceof Error ? err.message : 'テンプレートの作成に失敗しました。'
+        );
+      }
+      return false;
+    }
+  };
+
+  const handleUpdateTemplate = async (
+    id: string,
+    patch: { name: string; content: string; sortOrder: number }
+  ): Promise<boolean> => {
+    setTemplatesError(null);
+    try {
+      const updated = await draftRepository.updateTemplate(id, patch);
+      setTemplates((prev) => prev.map((t) => (t.id === id ? updated : t)));
+      showSyncNotice('success', `「${updated.name}」を更新しました`);
+      return true;
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        setTemplatesError(
+          err instanceof Error ? err.message : 'テンプレートの更新に失敗しました。'
+        );
+      }
+      return false;
+    }
+  };
+
+  const handleDeleteTemplate = async (id: string): Promise<boolean> => {
+    setTemplatesError(null);
+    try {
+      await draftRepository.deleteTemplate(id);
+      setTemplates((prev) => prev.filter((t) => t.id !== id));
+      showSyncNotice('success', 'テンプレートを削除しました');
+      return true;
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        setTemplatesError(
+          err instanceof Error ? err.message : 'テンプレートの削除に失敗しました。'
+        );
+      }
+      return false;
+    }
+  };
+
   const handleUpdateActiveDraft = (
     patch: Partial<Pick<EditorDraft, 'title' | 'assetId' | 'content'>>
   ) => {
@@ -1079,6 +1182,12 @@ export default function App() {
     void loadRecordJobs();
   };
 
+  const handleSwitchToTemplates = async () => {
+    await flushPendingSave();
+    setView('templates');
+    void loadTemplates();
+  };
+
   const handleOpenPreview = (
     override?: PreviewOverride,
     playbackMode: PlayerPlaybackMode = 'standard'
@@ -1128,9 +1237,11 @@ export default function App() {
       ? 'アセット選択'
       : view === 'queue'
         ? '録画キュー'
-        : view === 'editor' && activeDraft
-          ? 'エディター'
-          : 'シナリオ一覧';
+        : view === 'templates'
+          ? 'ヘッダ・フッタ'
+          : view === 'editor' && activeDraft
+            ? 'エディター'
+            : 'シナリオ一覧';
 
   // Initial fullscreen Access Key entry when no key is stored in localStorage yet
   if (!hasAccessKey) {
@@ -1268,6 +1379,28 @@ export default function App() {
                     )}
                   </button>
 
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsNavMenuOpen(false);
+                      handleSwitchToTemplates();
+                    }}
+                    className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                      view === 'templates'
+                        ? 'bg-teal-50 text-teal-900 font-semibold'
+                        : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <FileCode2 className="w-4 h-4 shrink-0" />
+                      <span>ヘッダ・フッタ</span>
+                    </span>
+                    {view === 'templates' && (
+                      <Check className="w-4 h-4 text-teal-700 shrink-0" />
+                    )}
+                  </button>
+
                   {activeDraft && (
                     <button
                       type="button"
@@ -1377,6 +1510,18 @@ export default function App() {
                 {recordingCount + queuedCount}
               </span>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSwitchToTemplates}
+            className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              view === 'templates'
+                ? 'text-slate-900 underline underline-offset-8 decoration-2 decoration-teal-700'
+                : 'hover:text-slate-900'
+            }`}
+          >
+            ヘッダ・フッタ
           </button>
 
           {activeDraft && (
@@ -1544,6 +1689,18 @@ export default function App() {
             onRetryJob={handleRetryRecordJob}
             onOpenDocument={handleOpenDraft}
           />
+        ) : view === 'templates' ? (
+          <TemplateManagerView
+            templates={templates}
+            isTableAvailable={templatesAvailable}
+            isLoading={isLoadingTemplates}
+            errorMessage={templatesError}
+            playerTarget={playerTarget}
+            onRefresh={() => void loadTemplates()}
+            onCreateTemplate={handleCreateTemplate}
+            onUpdateTemplate={handleUpdateTemplate}
+            onDeleteTemplate={handleDeleteTemplate}
+          />
         ) : view === 'editor' && activeDraft ? (
           <ScriptEditorWorkspace
             draft={activeDraft}
@@ -1570,6 +1727,8 @@ export default function App() {
             draftsError={draftsError}
             queueingRecordFormats={queueingRecordFormats}
             allowMultipleRecordQueue={recordJobsAvailable}
+            templates={templates}
+            onManageTemplates={handleSwitchToTemplates}
             onPlayDraft={handlePlayDraft}
             onOpenDraft={handleOpenDraft}
             onQueueRecording={handleQueueRecording}

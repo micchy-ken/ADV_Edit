@@ -182,3 +182,31 @@ export interface AssetSyncState {
   errorMessage: string | null;
   scenarioCount: number;
 }
+
+export type ScriptTemplateKind = 'header' | 'footer';
+
+/**
+ * Raw row schema returned by PostgREST `script_templates` table.
+ */
+export interface ScriptTemplateRecord {
+  id: string;
+  kind?: ScriptTemplateKind | string | null;
+  name?: string | null;
+  content?: string | null;
+  sort_order?: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
+ * Header / Footer template view model backed by PostgREST `script_templates`.
+ */
+export interface ScriptTemplate {
+  id: string;
+  kind: ScriptTemplateKind;
+  name: string;
+  content: string;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}

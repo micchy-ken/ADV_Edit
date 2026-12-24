@@ -16,6 +16,9 @@ import {
   RecordResolution,
   RecordStatus,
   ScenarioConfig,
+  ScriptTemplate,
+  ScriptTemplateKind,
+  ScriptTemplateRecord,
 } from '../types';
 import { parseBlogContent } from '../utils/parser';
 
@@ -265,6 +268,23 @@ function mapRecordJobRow(row: RecordJobRecord): RecordJob {
     startedAt: typeof row.started_at === 'string' && row.started_at.trim() ? row.started_at : null,
     finishedAt:
       typeof row.finished_at === 'string' && row.finished_at.trim() ? row.finished_at : null,
+  };
+}
+
+function normalizeTemplateKind(value: unknown): ScriptTemplateKind {
+  return value === 'footer' ? 'footer' : 'header';
+}
+
+function mapScriptTemplateRow(row: ScriptTemplateRecord): ScriptTemplate {
+  const sortNum = typeof row.sort_order === 'number' ? row.sort_order : Number(row.sort_order);
+  return {
+    id: row.id,
+    kind: normalizeTemplateKind(row.kind),
+    name: typeof row.name === 'string' && row.name.trim() ? row.name : '無題テンプレート',
+    content: typeof row.content === 'string' ? row.content : '',
+    sortOrder: Number.isFinite(sortNum) ? Math.round(sortNum) : 0,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   };
 }
 
@@ -770,6 +790,88 @@ class PostgrestDraftRepository {
   async deleteRecordJob(jobId: string): Promise<void> {
     const encodedId = assertValidDocumentId(jobId);
     await postgrestFetch(`/record_jobs?id=eq.${encodedId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async listTemplates(
+    accessKeyOverride?: string
+  ): Promise<{ available: boolean; templates: ScriptTemplate[] }> {
+    try {
+      const res = await postgrestFetch(
+        '/script_templates?select=*&order=sort_order.asc,updated_at.desc',
+        { method: 'GET', accessKeyOverride }
+      );
+      const rows = (await res.json()) as ScriptTemplateRecord[];
+      if (!Array.isArray(rows)) return { available: true, templates: [] };
+      return { available: true, templates: rows.map(mapScriptTemplateRow) };
+    } catch (err: unknown) {
+      if (err instanceof ApiRequestError && err.status === 404) {
+        return { available: false, templates: [] };
+      }
+      throw err;
+    }
+  }
+
+  async createTemplate(input: {
+    kind: ScriptTemplateKind;
+    name: string;
+    content: string;
+    sortOrder?: number;
+  }): Promise<ScriptTemplate> {
+    const now = new Date().toISOString();
+    const res = await postgrestFetch('/script_templates', {
+      method: 'POST',
+      extraHeaders: { Prefer: 'return=representation' },
+      body: {
+        kind: input.kind,
+        name: input.name.trim() || (input.kind === 'header' ? '新しいヘッダ' : '新しいフッタ'),
+        content: input.content,
+        sort_order: typeof input.sortOrder === 'number' && Number.isFinite(input.sortOrder)
+          ? Math.round(input.sortOrder)
+          : 0,
+        updated_at: now,
+      },
+    });
+    const data = (await res.json()) as ScriptTemplateRecord | ScriptTemplateRecord[];
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || !row.id) {
+      throw new ApiRequestError(500, 'テンプレートの作成レスポンスが空でした。');
+    }
+    return mapScriptTemplateRow(row);
+  }
+
+  async updateTemplate(
+    id: string,
+    patch: { name: string; content: string; sortOrder?: number }
+  ): Promise<ScriptTemplate> {
+    const encodedId = assertValidDocumentId(id);
+    const now = new Date().toISOString();
+    const body: Record<string, unknown> = {
+      name: patch.name.trim() || '無題テンプレート',
+      content: patch.content,
+      updated_at: now,
+    };
+    if (typeof patch.sortOrder === 'number' && Number.isFinite(patch.sortOrder)) {
+      body.sort_order = Math.round(patch.sortOrder);
+    }
+
+    const res = await postgrestFetch(`/script_templates?id=eq.${encodedId}`, {
+      method: 'PATCH',
+      extraHeaders: { Prefer: 'return=representation' },
+      body,
+    });
+    const data = (await res.json()) as ScriptTemplateRecord | ScriptTemplateRecord[];
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || !row.id) {
+      throw new ApiRequestError(500, 'テンプレートの更新レスポンスが空でした。');
+    }
+    return mapScriptTemplateRow(row);
+  }
+
+  async deleteTemplate(id: string): Promise<void> {
+    const encodedId = assertValidDocumentId(id);
+    await postgrestFetch(`/script_templates?id=eq.${encodedId}`, {
       method: 'DELETE',
     });
   }
