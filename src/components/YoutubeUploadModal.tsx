@@ -9,17 +9,23 @@ import {
   DocumentEyecatch,
   EnqueueYoutubeUploadInput,
   RecordJob,
+  SaveYoutubePresetInput,
   YoutubeChannel,
+  YoutubePreset,
   YoutubeVisibility,
 } from '../types';
 import { draftRepository } from '../services/draftRepository';
+import { parseYoutubeTags } from '../utils/youtubeTags';
 import {
+  Bookmark,
   CalendarClock,
+  Check,
   Image as ImageIcon,
   Loader2,
   Monitor,
   Music,
   RefreshCw,
+  Save,
   Settings,
   Smartphone,
   Upload,
@@ -42,9 +48,12 @@ interface YoutubeUploadModalProps {
   job: RecordJob;
   channels: YoutubeChannel[];
   isYoutubeTableAvailable: boolean;
+  presets: YoutubePreset[];
+  isPresetTableAvailable: boolean;
   bgmTracks: BgmTrack[];
   isBgmTableAvailable: boolean;
   onRefreshBgmTracks: () => void;
+  onSavePreset: (input: SaveYoutubePresetInput) => Promise<YoutubePreset | null>;
   onClose: () => void;
   onOpenYoutubeSettings: () => void;
   onSubmit: (input: EnqueueYoutubeUploadInput) => Promise<boolean>;
@@ -73,9 +82,12 @@ export default function YoutubeUploadModal({
   job,
   channels,
   isYoutubeTableAvailable,
+  presets,
+  isPresetTableAvailable,
   bgmTracks,
   isBgmTableAvailable,
   onRefreshBgmTracks,
+  onSavePreset,
   onClose,
   onOpenYoutubeSettings,
   onSubmit,
@@ -83,6 +95,15 @@ export default function YoutubeUploadModal({
   const sortedChannels = useMemo(
     () => [...channels].sort((a, b) => a.sortOrder - b.sortOrder),
     [channels]
+  );
+
+  const sortedPresets = useMemo(
+    () =>
+      [...presets].sort((a, b) => {
+        if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+        return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+      }),
+    [presets]
   );
 
   const initialChannel = sortedChannels[0] || null;
@@ -139,6 +160,22 @@ export default function YoutubeUploadModal({
   const [isLoadingEyecatch, setIsLoadingEyecatch] = useState<boolean>(true);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
+  // Preset selection & quick-save state
+  const [selectedPresetId, setSelectedPresetId] = useState<string>('');
+  const [appliedPresetSummary, setAppliedPresetSummary] = useState<string | null>(null);
+  const [isQuickSaveOpen, setIsQuickSaveOpen] = useState<boolean>(false);
+  const [quickPresetName, setQuickPresetName] = useState<string>('');
+  const [quickIncludeCatVis, setQuickIncludeCatVis] = useState<boolean>(true);
+  const [quickIncludeBgm, setQuickIncludeBgm] = useState<boolean>(true);
+  const [isSavingQuickPreset, setIsSavingQuickPreset] = useState<boolean>(false);
+  const [quickSaveNotice, setQuickSaveNotice] = useState<string | null>(null);
+
+  const parsedTagPreview = useMemo(() => parseYoutubeTags(tags), [tags]);
+  const selectedPreset = useMemo(
+    () => sortedPresets.find((p) => p.id === selectedPresetId) || null,
+    [sortedPresets, selectedPresetId]
+  );
+
   useEffect(() => {
     let active = true;
     setIsLoadingEyecatch(true);
@@ -171,6 +208,8 @@ export default function YoutubeUploadModal({
 
   const handleSelectChannel = (nextId: string) => {
     setSelectedChannelId(nextId);
+    setSelectedPresetId('');
+    setAppliedPresetSummary(null);
     const ch = sortedChannels.find((c) => c.id === nextId);
     if (!ch) return;
     const desc = ch.defaultDescription || '';
@@ -188,6 +227,103 @@ export default function YoutubeUploadModal({
     setCategoryId(ch.defaultCategoryId || '24');
     setVisibility(ch.defaultVisibility);
     setMadeForKids(ch.defaultMadeForKids);
+  };
+
+  const handleSelectPreset = (nextPresetId: string) => {
+    setSelectedPresetId(nextPresetId);
+    setQuickSaveNotice(null);
+    if (!nextPresetId) {
+      setAppliedPresetSummary(null);
+      return;
+    }
+    const preset = sortedPresets.find((p) => p.id === nextPresetId);
+    if (!preset) {
+      setAppliedPresetSummary(null);
+      return;
+    }
+
+    const appliedFields: string[] = ['説明文', 'タグ'];
+    setDescription(preset.description);
+    setTags(preset.tags);
+
+    if (preset.categoryId) {
+      setCategoryId(preset.categoryId);
+      appliedFields.push('カテゴリ');
+    }
+    if (preset.visibility) {
+      setVisibility(preset.visibility);
+      appliedFields.push('公開設定');
+    }
+    if (preset.bgmFilename && !isEndingOnly) {
+      setSelectedBgmFilename(preset.bgmFilename);
+      if (preset.bgmVolume !== null) {
+        setBgmVolume(preset.bgmVolume);
+      }
+      appliedFields.push('本編BGM');
+    }
+    if (preset.edBgmFilename && (isEndingOnly || isAllMode)) {
+      setSelectedEdBgmFilename(preset.edBgmFilename);
+      if (preset.edBgmVolume !== null) {
+        setEdBgmVolume(preset.edBgmVolume);
+      }
+      appliedFields.push('ED BGM');
+    }
+
+    setAppliedPresetSummary(`「${preset.name}」の ${appliedFields.join('・')} を適用しました`);
+  };
+
+  const handleOpenQuickSave = () => {
+    setQuickSaveNotice(null);
+    if (!isQuickSaveOpen) {
+      setQuickPresetName(selectedPreset ? selectedPreset.name : '');
+      setQuickIncludeCatVis(true);
+      setQuickIncludeBgm(Boolean(selectedBgmFilename || selectedEdBgmFilename));
+    }
+    setIsQuickSaveOpen((prev) => !prev);
+  };
+
+  const handleQuickSavePreset = async (mode: 'new' | 'overwrite') => {
+    const cleanName = quickPresetName.trim();
+    if (!cleanName || isSavingQuickPreset) return;
+    if (mode === 'overwrite' && !selectedPreset) return;
+
+    setIsSavingQuickPreset(true);
+    setQuickSaveNotice(null);
+    try {
+      const saved = await onSavePreset({
+        id: mode === 'overwrite' && selectedPreset ? selectedPreset.id : null,
+        name: cleanName,
+        description,
+        tags,
+        categoryId: quickIncludeCatVis ? categoryId : null,
+        visibility: quickIncludeCatVis ? visibility : null,
+        bgmFilename: quickIncludeBgm && !isEndingOnly && selectedBgmFilename ? selectedBgmFilename : null,
+        bgmVolume: quickIncludeBgm && !isEndingOnly && selectedBgmFilename ? bgmVolume : null,
+        edBgmFilename:
+          quickIncludeBgm && (isEndingOnly || isAllMode) && selectedEdBgmFilename
+            ? selectedEdBgmFilename
+            : null,
+        edBgmVolume:
+          quickIncludeBgm && (isEndingOnly || isAllMode) && selectedEdBgmFilename
+            ? edBgmVolume
+            : null,
+        sortOrder:
+          mode === 'overwrite' && selectedPreset
+            ? selectedPreset.sortOrder
+            : sortedPresets.length * 10,
+      });
+      if (saved) {
+        setSelectedPresetId(saved.id);
+        setIsQuickSaveOpen(false);
+        setQuickSaveNotice(
+          mode === 'overwrite'
+            ? `プリセット「${saved.name}」を上書き更新しました`
+            : `プリセット「${saved.name}」を保存しました`
+        );
+      }
+    } finally {
+      setIsSavingQuickPreset(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -356,6 +492,169 @@ export default function YoutubeUploadModal({
                 </select>
               </div>
 
+              {/* YouTube Upload Preset Selector + Quick Save */}
+              <div className="p-3 rounded-xl bg-teal-50/60 border border-teal-200/80 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="yt-preset-select"
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-teal-950"
+                  >
+                    <Bookmark className="w-3.5 h-3.5 text-teal-700" />
+                    <span>投稿プリセット（説明文・タグ・BGM を一括適用）</span>
+                  </label>
+                  <div className="flex items-center gap-2.5">
+                    {isPresetTableAvailable && (
+                      <button
+                        type="button"
+                        onClick={handleOpenQuickSave}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-teal-900 bg-white border border-teal-300 hover:bg-teal-100 rounded-md transition-colors cursor-pointer"
+                      >
+                        <Save className="w-3 h-3" />
+                        <span>今の入力をプリセット保存</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenYoutubeSettings();
+                      }}
+                      className="text-[11px] font-semibold text-teal-700 hover:underline cursor-pointer"
+                    >
+                      管理
+                    </button>
+                  </div>
+                </div>
+
+                {!isPresetTableAvailable ? (
+                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                    PostgreSQL に <code className="font-mono">youtube_presets.sql</code>{' '}
+                    を適用すると投稿プリセット機能が利用できます。
+                  </p>
+                ) : (
+                  <>
+                    <select
+                      id="yt-preset-select"
+                      value={selectedPresetId}
+                      onChange={(e) => handleSelectPreset(e.target.value)}
+                      className="w-full px-3 py-2 text-xs sm:text-sm font-medium bg-white border border-teal-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
+                    >
+                      <option value="">
+                        {sortedPresets.length > 0
+                          ? 'プリセットを選択して流し込む...'
+                          : '登録済みプリセットなし（「今の入力をプリセット保存」で作成できます）'}
+                      </option>
+                      {sortedPresets.map((preset) => (
+                        <option key={preset.id} value={preset.id}>
+                          {preset.name}
+                          {preset.bgmFilename ? ' ♪BGM付' : ''}
+                        </option>
+                      ))}
+                    </select>
+
+                    {appliedPresetSummary && (
+                      <p className="text-[11px] font-medium text-teal-900 inline-flex items-center gap-1">
+                        <Check className="w-3 h-3 text-teal-700 shrink-0" />
+                        <span>{appliedPresetSummary}</span>
+                      </p>
+                    )}
+
+                    {quickSaveNotice && (
+                      <p className="text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md px-2.5 py-1 inline-flex items-center gap-1">
+                        <Check className="w-3 h-3 text-emerald-700 shrink-0" />
+                        <span>{quickSaveNotice}</span>
+                      </p>
+                    )}
+
+                    {isQuickSaveOpen && (
+                      <div className="p-3 rounded-lg bg-white border border-teal-300 space-y-2.5 shadow-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-800">
+                            現在の入力をプリセットとして保存
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setIsQuickSaveOpen(false)}
+                            aria-label="プリセット保存パネルを閉じる"
+                            className="p-0.5 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="space-y-1">
+                          <label
+                            htmlFor="yt-quick-preset-name"
+                            className="block text-[11px] font-semibold text-slate-700"
+                          >
+                            プリセット名
+                          </label>
+                          <input
+                            id="yt-quick-preset-name"
+                            type="text"
+                            value={quickPresetName}
+                            onChange={(e) => setQuickPresetName(e.target.value)}
+                            placeholder="例: 日常ガチャ（ショート）"
+                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md text-slate-900 focus:border-teal-700"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-700">
+                          <span className="text-slate-500">含める項目: 説明文・タグ</span>
+                          <label className="inline-flex items-center gap-1 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={quickIncludeCatVis}
+                              onChange={(e) => setQuickIncludeCatVis(e.target.checked)}
+                              className="rounded border-slate-300 text-teal-700 focus:ring-teal-700"
+                            />
+                            <span>カテゴリ・公開設定</span>
+                          </label>
+                          {(selectedBgmFilename || selectedEdBgmFilename) && (
+                            <label className="inline-flex items-center gap-1 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={quickIncludeBgm}
+                                onChange={(e) => setQuickIncludeBgm(e.target.checked)}
+                                className="rounded border-slate-300 text-teal-700 focus:ring-teal-700"
+                              />
+                              <span>選択中のBGM・音量</span>
+                            </label>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
+                          {selectedPreset && (
+                            <button
+                              type="button"
+                              disabled={!quickPresetName.trim() || isSavingQuickPreset}
+                              onClick={() => void handleQuickSavePreset('overwrite')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-teal-900 bg-teal-50 border border-teal-300 hover:bg-teal-100 disabled:opacity-50 rounded-md cursor-pointer"
+                            >
+                              <Save className="w-3 h-3" />
+                              <span>「{selectedPreset.name}」を上書き</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={!quickPresetName.trim() || isSavingQuickPreset}
+                            onClick={() => void handleQuickSavePreset('new')}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 rounded-md cursor-pointer"
+                          >
+                            {isSavingQuickPreset ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Save className="w-3 h-3" />
+                            )}
+                            <span>新規プリセットとして保存</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+
               <div className="space-y-1">
                 <div className="flex items-center justify-between">
                   <label htmlFor="yt-title" className="text-xs font-semibold text-slate-700">
@@ -393,16 +692,31 @@ export default function YoutubeUploadModal({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label htmlFor="yt-tags" className="block text-xs font-semibold text-slate-700">
-                    タグ（カンマ区切り）
+                    タグ（カンマ区切り / <code className="font-mono text-[11px]">#タグ</code> スペース区切り対応）
                   </label>
                   <input
                     id="yt-tags"
                     type="text"
                     value={tags}
                     onChange={(e) => setTags(e.target.value)}
-                    placeholder="例: ADV, ノベルゲーム, Shorts"
+                    placeholder="例: #Shorts #日常ガチャ #ビジュノベ"
                     className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
                   />
+                  {parsedTagPreview.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                      <span className="text-[10px] text-slate-400">
+                        送信タグ ({parsedTagPreview.length}):
+                      </span>
+                      {parsedTagPreview.map((t) => (
+                        <span
+                          key={t}
+                          className="px-1.5 py-0.5 text-[10px] font-medium bg-slate-100 text-slate-700 border border-slate-200 rounded"
+                        >
+                          {t}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="space-y-1">

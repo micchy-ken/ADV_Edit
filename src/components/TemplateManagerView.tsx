@@ -5,6 +5,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  BgmTrack,
   BlogContentMode,
   BlogTarget,
   BlogVisibility,
@@ -12,10 +13,12 @@ import {
   SaveBlogTargetInput,
   SaveTiktokAccountInput,
   SaveYoutubeChannelInput,
+  SaveYoutubePresetInput,
   ScriptTemplate,
   ScriptTemplateKind,
   TiktokAccount,
   YoutubeChannel,
+  YoutubePreset,
   YoutubeVisibility,
 } from '../types';
 import {
@@ -23,9 +26,11 @@ import {
   PlayerTargetConfig,
 } from '../services/githubScenarioSync';
 import { resolvePublishJobLink } from '../utils/blogLinks';
+import { parseYoutubeTags } from '../utils/youtubeTags';
 import { YOUTUBE_CATEGORY_OPTIONS } from './YoutubeUploadModal';
 import {
   AlertCircle,
+  Bookmark,
   CalendarClock,
   Check,
   CheckCircle2,
@@ -44,6 +49,7 @@ import {
   RefreshCw,
   Send,
   Trash2,
+  Volume2,
   X,
   XCircle,
   Youtube,
@@ -62,6 +68,9 @@ interface TemplateManagerViewProps {
   isPublishTableAvailable: boolean;
   youtubeChannels: YoutubeChannel[];
   isYoutubeTableAvailable: boolean;
+  youtubePresets: YoutubePreset[];
+  isYoutubePresetTableAvailable: boolean;
+  bgmTracks: BgmTrack[];
   tiktokAccounts: TiktokAccount[];
   isTiktokTableAvailable: boolean;
   blogErrorMessage: string | null;
@@ -83,6 +92,8 @@ interface TemplateManagerViewProps {
   onDeleteBlogTarget: (id: string) => Promise<boolean>;
   onSaveYoutubeChannel: (input: SaveYoutubeChannelInput) => Promise<boolean>;
   onDeleteYoutubeChannel: (id: string) => Promise<boolean>;
+  onSaveYoutubePreset: (input: SaveYoutubePresetInput) => Promise<YoutubePreset | null>;
+  onDeleteYoutubePreset: (id: string) => Promise<boolean>;
   onSaveTiktokAccount: (input: SaveTiktokAccountInput) => Promise<boolean>;
   onDeleteTiktokAccount: (id: string) => Promise<boolean>;
   onCancelPublishJob: (jobId: string) => Promise<boolean>;
@@ -165,6 +176,9 @@ export default function TemplateManagerView({
   isPublishTableAvailable,
   youtubeChannels,
   isYoutubeTableAvailable,
+  youtubePresets,
+  isYoutubePresetTableAvailable,
+  bgmTracks,
   tiktokAccounts,
   isTiktokTableAvailable,
   blogErrorMessage,
@@ -178,6 +192,8 @@ export default function TemplateManagerView({
   onDeleteBlogTarget,
   onSaveYoutubeChannel,
   onDeleteYoutubeChannel,
+  onSaveYoutubePreset,
+  onDeleteYoutubePreset,
   onSaveTiktokAccount,
   onDeleteTiktokAccount,
   onCancelPublishJob,
@@ -230,6 +246,21 @@ export default function TemplateManagerView({
   const [ytSortOrder, setYtSortOrder] = useState('0');
   const [isSavingYt, setIsSavingYt] = useState(false);
   const [confirmDeleteYtId, setConfirmDeleteYtId] = useState<string | null>(null);
+
+  // YouTube Preset editor state
+  const [editingYtPresetId, setEditingYtPresetId] = useState<string | 'new' | null>(null);
+  const [ytPresetName, setYtPresetName] = useState('');
+  const [ytPresetDesc, setYtPresetDesc] = useState('');
+  const [ytPresetTags, setYtPresetTags] = useState('');
+  const [ytPresetCategoryId, setYtPresetCategoryId] = useState('');
+  const [ytPresetVisibility, setYtPresetVisibility] = useState<'' | YoutubeVisibility>('');
+  const [ytPresetBgmFilename, setYtPresetBgmFilename] = useState('');
+  const [ytPresetBgmVolume, setYtPresetBgmVolume] = useState<number>(50);
+  const [ytPresetEdBgmFilename, setYtPresetEdBgmFilename] = useState('');
+  const [ytPresetEdBgmVolume, setYtPresetEdBgmVolume] = useState<number>(60);
+  const [ytPresetSortOrder, setYtPresetSortOrder] = useState('0');
+  const [isSavingYtPreset, setIsSavingYtPreset] = useState(false);
+  const [confirmDeleteYtPresetId, setConfirmDeleteYtPresetId] = useState<string | null>(null);
 
   // TikTok Account editor state
   const [editingTtId, setEditingTtId] = useState<string | 'new' | null>(null);
@@ -519,6 +550,83 @@ export default function TemplateManagerView({
     }
   };
 
+  const sortedYoutubePresets = useMemo(
+    () =>
+      [...youtubePresets].sort((a, b) => {
+        if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+        return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+      }),
+    [youtubePresets]
+  );
+
+  const bgmLabelByFilename = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const track of bgmTracks) map.set(track.filename, track.label);
+    return map;
+  }, [bgmTracks]);
+
+  const ytPresetParsedTags = useMemo(() => parseYoutubeTags(ytPresetTags), [ytPresetTags]);
+
+  const openCreateYtPreset = () => {
+    setEditingYtPresetId('new');
+    setYtPresetName('');
+    setYtPresetDesc('');
+    setYtPresetTags('');
+    setYtPresetCategoryId('');
+    setYtPresetVisibility('');
+    setYtPresetBgmFilename('');
+    setYtPresetBgmVolume(50);
+    setYtPresetEdBgmFilename('');
+    setYtPresetEdBgmVolume(60);
+    setYtPresetSortOrder(String(sortedYoutubePresets.length * 10));
+    setConfirmDeleteYtPresetId(null);
+  };
+
+  const openEditYtPreset = (preset: YoutubePreset) => {
+    setEditingYtPresetId(preset.id);
+    setYtPresetName(preset.name);
+    setYtPresetDesc(preset.description);
+    setYtPresetTags(preset.tags);
+    setYtPresetCategoryId(preset.categoryId || '');
+    setYtPresetVisibility(preset.visibility || '');
+    setYtPresetBgmFilename(preset.bgmFilename || '');
+    setYtPresetBgmVolume(preset.bgmVolume ?? 50);
+    setYtPresetEdBgmFilename(preset.edBgmFilename || '');
+    setYtPresetEdBgmVolume(preset.edBgmVolume ?? 60);
+    setYtPresetSortOrder(String(preset.sortOrder));
+    setConfirmDeleteYtPresetId(null);
+  };
+
+  const closeYtPresetForm = () => {
+    setEditingYtPresetId(null);
+  };
+
+  const handleSubmitYtPreset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ytPresetName.trim() || isSavingYtPreset) return;
+    setIsSavingYtPreset(true);
+    const parsedOrder = Number(ytPresetSortOrder);
+    const sortOrder = Number.isFinite(parsedOrder) ? Math.round(parsedOrder) : 0;
+    try {
+      const saved = await onSaveYoutubePreset({
+        id: editingYtPresetId === 'new' ? null : editingYtPresetId,
+        name: ytPresetName.trim(),
+        description: ytPresetDesc,
+        tags: ytPresetTags.trim(),
+        categoryId: ytPresetCategoryId || null,
+        visibility: ytPresetVisibility || null,
+        bgmFilename: ytPresetBgmFilename || null,
+        bgmVolume: ytPresetBgmFilename ? ytPresetBgmVolume : null,
+        edBgmFilename: ytPresetEdBgmFilename || null,
+        edBgmVolume: ytPresetEdBgmFilename ? ytPresetEdBgmVolume : null,
+        sortOrder,
+      });
+      if (saved) closeYtPresetForm();
+    } finally {
+      setIsSavingYtPreset(false);
+    }
+  };
+
   const sortedTiktokAccounts = useMemo(
     () =>
       [...tiktokAccounts].sort((a, b) => {
@@ -600,7 +708,7 @@ export default function TemplateManagerView({
             </h1>
           </div>
           <p className="text-xs text-slate-500 tabular-nums">
-            ヘッダ {headerTemplates.length} 件 · フッタ {footerTemplates.length} 件 · ブログ {blogTargets.length} 件 · YouTube {youtubeChannels.length} 件 · TikTok {tiktokAccounts.length} 件 · 投稿履歴 {publishJobs.length} 件
+            ヘッダ {headerTemplates.length} 件 · フッタ {footerTemplates.length} 件 · ブログ {blogTargets.length} 件 · YouTube {youtubeChannels.length} 件（プリセット {youtubePresets.length} 件） · TikTok {tiktokAccounts.length} 件 · 投稿履歴 {publishJobs.length} 件
           </p>
         </div>
 
@@ -739,6 +847,7 @@ export default function TemplateManagerView({
             closeTplForm();
             closeBlogForm();
             closeYtForm();
+            closeYtPresetForm();
             closeTtForm();
           }}
           className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
@@ -1845,6 +1954,483 @@ export default function TemplateManagerView({
               ))}
             </div>
           )}
+
+          {/* ==================== YOUTUBE UPLOAD PRESETS ==================== */}
+          <section className="pt-6 mt-6 border-t border-slate-200 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
+                  <Bookmark className="w-4 h-4 text-teal-700 shrink-0" />
+                  <span>YouTube 投稿プリセット</span>
+                  <span className="text-xs font-normal text-slate-500 tabular-nums">
+                    ({sortedYoutubePresets.length} 件)
+                  </span>
+                </h2>
+                <p className="text-xs text-slate-500">
+                  シリーズごとの説明文・タグ・カテゴリ・公開設定・BGM を登録しておくと、YouTube アップロード画面でワンクリック流し込みできます。
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={openCreateYtPreset}
+                disabled={!isYoutubePresetTableAvailable}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 disabled:text-slate-500 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>プリセットを追加</span>
+              </button>
+            </div>
+
+            {!isYoutubePresetTableAvailable && (
+              <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs sm:text-sm text-amber-950 space-y-1.5">
+                <p className="font-bold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span>YouTube 投稿プリセット用テーブル（youtube_presets）が未作成です</span>
+                </p>
+                <p className="text-amber-900 leading-relaxed">
+                  PostgreSQL に{' '}
+                  <code className="font-mono bg-amber-100 px-1.5 py-0.5 rounded">
+                    youtube_presets.sql
+                  </code>{' '}
+                  を適用して PostgREST を再読み込みすると、投稿プリセットの作成・利用が有効になります。
+                </p>
+              </div>
+            )}
+
+            {editingYtPresetId !== null && (
+              <form
+                onSubmit={handleSubmitYtPreset}
+                className="bg-white border-2 border-teal-600 rounded-xl p-5 space-y-4 shadow-sm"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Bookmark className="w-4 h-4 text-teal-700" />
+                    <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                      {editingYtPresetId === 'new'
+                        ? 'YouTube 投稿プリセットを追加'
+                        : 'YouTube 投稿プリセットを編集'}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={closeYtPresetForm}
+                    aria-label="閉じる"
+                    className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <div className="sm:col-span-3 space-y-1">
+                    <label
+                      htmlFor="yt-preset-name"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      プリセット名
+                    </label>
+                    <input
+                      id="yt-preset-name"
+                      type="text"
+                      required
+                      value={ytPresetName}
+                      onChange={(e) => setYtPresetName(e.target.value)}
+                      placeholder="例: 日常ガチャ（ショート）"
+                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="yt-preset-order"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      表示順
+                    </label>
+                    <input
+                      id="yt-preset-order"
+                      type="number"
+                      step={1}
+                      value={ytPresetSortOrder}
+                      onChange={(e) => setYtPresetSortOrder(e.target.value)}
+                      className="w-full px-3 py-2 text-sm font-semibold tabular-nums bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label
+                    htmlFor="yt-preset-desc"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    説明文
+                  </label>
+                  <textarea
+                    id="yt-preset-desc"
+                    rows={4}
+                    value={ytPresetDesc}
+                    onChange={(e) => setYtPresetDesc(e.target.value)}
+                    placeholder="例: 挿絵とセリフでテンポよく楽しむ、デジタル紙芝居『ビジュノベ』のショート回「日常ガチャ」です。#Shorts #日常ガチャ #ビジュノベ"
+                    className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 resize-y"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label
+                    htmlFor="yt-preset-tags"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    タグ（カンマ区切り または <code className="font-mono text-[11px]">#タグ</code> スペース区切り）
+                  </label>
+                  <input
+                    id="yt-preset-tags"
+                    type="text"
+                    value={ytPresetTags}
+                    onChange={(e) => setYtPresetTags(e.target.value)}
+                    placeholder="例: #Shorts #ハウルの動く城 #日常ガチャ #ビジュノベ #ジブリ #ショート動画"
+                    className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
+                  />
+                  {ytPresetParsedTags.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                      <span className="text-[11px] text-slate-400">
+                        YouTube送信時のタグ ({ytPresetParsedTags.length}個):
+                      </span>
+                      {ytPresetParsedTags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="px-1.5 py-0.5 text-[11px] font-medium bg-slate-100 text-slate-700 border border-slate-200 rounded"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="yt-preset-cat"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      カテゴリ（任意）
+                    </label>
+                    <select
+                      id="yt-preset-cat"
+                      value={ytPresetCategoryId}
+                      onChange={(e) => setYtPresetCategoryId(e.target.value)}
+                      className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
+                    >
+                      <option value="">変更しない（チャンネル既定を維持）</option>
+                      {YOUTUBE_CATEGORY_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="yt-preset-vis"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      公開設定（任意）
+                    </label>
+                    <select
+                      id="yt-preset-vis"
+                      value={ytPresetVisibility}
+                      onChange={(e) =>
+                        setYtPresetVisibility(e.target.value as '' | YoutubeVisibility)
+                      }
+                      className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
+                    >
+                      <option value="">変更しない（チャンネル既定を維持）</option>
+                      <option value="private">非公開（安全）</option>
+                      <option value="unlisted">限定公開</option>
+                      <option value="public">公開</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                    <Music className="w-3.5 h-3.5 text-teal-700" />
+                    <span>BGM 既定設定（任意 · 未選択の場合はアップロード画面の選択を上書きしません）</span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="yt-preset-bgm"
+                        className="block text-[11px] font-semibold text-slate-700"
+                      >
+                        本編 BGM（ループ）
+                      </label>
+                      <select
+                        id="yt-preset-bgm"
+                        value={ytPresetBgmFilename}
+                        onChange={(e) => setYtPresetBgmFilename(e.target.value)}
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
+                      >
+                        <option value="">指定なし（変更しない）</option>
+                        {bgmTracks.map((track) => (
+                          <option key={track.filename} value={track.filename}>
+                            {track.label}
+                          </option>
+                        ))}
+                        {ytPresetBgmFilename &&
+                          !bgmTracks.some((t) => t.filename === ytPresetBgmFilename) && (
+                            <option value={ytPresetBgmFilename}>
+                              {ytPresetBgmFilename}（一覧未同期）
+                            </option>
+                          )}
+                      </select>
+                      {ytPresetBgmFilename && (
+                        <div className="space-y-0.5 pt-0.5">
+                          <div className="flex items-center justify-between text-[11px] text-slate-600">
+                            <span className="inline-flex items-center gap-1 font-semibold">
+                              <Volume2 className="w-3 h-3 text-teal-700" />
+                              <span>本編 BGM 音量</span>
+                            </span>
+                            <span className="font-mono font-bold text-slate-800 tabular-nums">
+                              {ytPresetBgmVolume}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={10}
+                            max={100}
+                            step={5}
+                            value={ytPresetBgmVolume}
+                            onChange={(e) => setYtPresetBgmVolume(Number(e.target.value))}
+                            className="w-full accent-teal-700 cursor-pointer"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="yt-preset-ed-bgm"
+                        className="block text-[11px] font-semibold text-slate-700"
+                      >
+                        ED BGM（一発再生）
+                      </label>
+                      <select
+                        id="yt-preset-ed-bgm"
+                        value={ytPresetEdBgmFilename}
+                        onChange={(e) => setYtPresetEdBgmFilename(e.target.value)}
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
+                      >
+                        <option value="">指定なし（変更しない）</option>
+                        {bgmTracks.map((track) => (
+                          <option key={track.filename} value={track.filename}>
+                            {track.label}
+                          </option>
+                        ))}
+                        {ytPresetEdBgmFilename &&
+                          !bgmTracks.some((t) => t.filename === ytPresetEdBgmFilename) && (
+                            <option value={ytPresetEdBgmFilename}>
+                              {ytPresetEdBgmFilename}（一覧未同期）
+                            </option>
+                          )}
+                      </select>
+                      {ytPresetEdBgmFilename && (
+                        <div className="space-y-0.5 pt-0.5">
+                          <div className="flex items-center justify-between text-[11px] text-slate-600">
+                            <span className="inline-flex items-center gap-1 font-semibold">
+                              <Volume2 className="w-3 h-3 text-indigo-700" />
+                              <span>ED BGM 音量</span>
+                            </span>
+                            <span className="font-mono font-bold text-slate-800 tabular-nums">
+                              {ytPresetEdBgmVolume}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={10}
+                            max={100}
+                            step={5}
+                            value={ytPresetEdBgmVolume}
+                            onChange={(e) => setYtPresetEdBgmVolume(Number(e.target.value))}
+                            className="w-full accent-indigo-700 cursor-pointer"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={closeYtPresetForm}
+                    className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg cursor-pointer"
+                  >
+                    キャンセル
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingYtPreset || !ytPresetName.trim()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 disabled:text-slate-500 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{isSavingYtPreset ? '保存中...' : 'プリセットを保存'}</span>
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {sortedYoutubePresets.length === 0 && editingYtPresetId === null ? (
+              <div className="py-10 px-6 bg-white border border-slate-200 rounded-xl text-center space-y-2.5">
+                <Bookmark className="w-7 h-7 text-slate-300 mx-auto" />
+                <p className="text-sm font-medium text-slate-700">
+                  登録済みの YouTube 投稿プリセットはまだありません。
+                </p>
+                <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+                  「日常ガチャ（ショート）」などのシリーズ別に説明文・ハッシュタグ・BGM を登録しておくと、毎回のアップロードが一発で完了します。
+                </p>
+                {isYoutubePresetTableAvailable && (
+                  <button
+                    type="button"
+                    onClick={openCreateYtPreset}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>最初のプリセットを作成</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {sortedYoutubePresets.map((preset) => {
+                  const presetTags = parseYoutubeTags(preset.tags);
+                  const categoryLabel = preset.categoryId
+                    ? YOUTUBE_CATEGORY_OPTIONS.find((o) => o.id === preset.categoryId)?.label ||
+                      `ID:${preset.categoryId}`
+                    : null;
+                  const visibilityLabel =
+                    preset.visibility === 'public'
+                      ? '公開'
+                      : preset.visibility === 'unlisted'
+                        ? '限定公開'
+                        : preset.visibility === 'private'
+                          ? '非公開'
+                          : null;
+
+                  return (
+                    <div
+                      key={preset.id}
+                      className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Bookmark className="w-4 h-4 text-teal-700 shrink-0" />
+                            <h3 className="text-sm sm:text-base font-bold text-slate-900 break-words">
+                              {preset.name}
+                            </h3>
+                            {visibilityLabel && (
+                              <span className="px-2 py-0.5 text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 rounded-full">
+                                {visibilityLabel}
+                              </span>
+                            )}
+                            {categoryLabel && (
+                              <span className="px-2 py-0.5 text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 rounded-full">
+                                {categoryLabel}
+                              </span>
+                            )}
+                            {preset.bgmFilename && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-teal-50 text-teal-800 border border-teal-200 rounded-full">
+                                <Music className="w-3 h-3" />
+                                <span>
+                                  本編: {bgmLabelByFilename.get(preset.bgmFilename) || preset.bgmFilename}
+                                  {preset.bgmVolume !== null ? ` (${preset.bgmVolume}%)` : ''}
+                                </span>
+                              </span>
+                            )}
+                            {preset.edBgmFilename && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200 rounded-full">
+                                <Music className="w-3 h-3" />
+                                <span>
+                                  ED: {bgmLabelByFilename.get(preset.edBgmFilename) || preset.edBgmFilename}
+                                  {preset.edBgmVolume !== null ? ` (${preset.edBgmVolume}%)` : ''}
+                                </span>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openEditYtPreset(preset)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            <span>編集</span>
+                          </button>
+
+                          {confirmDeleteYtPresetId === preset.id ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteYtPresetId(null)}
+                                className="px-2 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                              >
+                                戻す
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const ok = await onDeleteYoutubePreset(preset.id);
+                                  if (ok) {
+                                    setConfirmDeleteYtPresetId(null);
+                                    if (editingYtPresetId === preset.id) closeYtPresetForm();
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>削除確定</span>
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteYtPresetId(preset.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-red-700 bg-white border border-red-200 rounded-lg hover:bg-red-50 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>削除</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {preset.description && (
+                        <pre className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 whitespace-pre-wrap break-words max-h-24 overflow-y-auto">
+                          {preset.description}
+                        </pre>
+                      )}
+
+                      {presetTags.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1">
+                          {presetTags.map((tag) => (
+                            <span
+                              key={tag}
+                              className="px-1.5 py-0.5 text-[11px] font-medium bg-slate-100 text-slate-700 border border-slate-200 rounded"
+                            >
+                              #{tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
         </>
       )}
 

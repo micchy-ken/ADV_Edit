@@ -20,6 +20,7 @@ import {
   SaveBlogTargetInput,
   SaveTiktokAccountInput,
   SaveYoutubeChannelInput,
+  SaveYoutubePresetInput,
   SaveStatus,
   ScenarioConfig,
   ScriptTemplate,
@@ -27,6 +28,7 @@ import {
   TiktokAccount,
   TiktokUploadJob,
   YoutubeChannel,
+  YoutubePreset,
   YoutubeUploadJob,
 } from './types';
 import {
@@ -179,6 +181,8 @@ export default function App() {
   const [publishJobsAvailable, setPublishJobsAvailable] = useState<boolean>(false);
   const [youtubeChannels, setYoutubeChannels] = useState<YoutubeChannel[]>([]);
   const [youtubeChannelsAvailable, setYoutubeChannelsAvailable] = useState<boolean>(false);
+  const [youtubePresets, setYoutubePresets] = useState<YoutubePreset[]>([]);
+  const [youtubePresetsAvailable, setYoutubePresetsAvailable] = useState<boolean>(false);
   const [youtubeUploadJobs, setYoutubeUploadJobs] = useState<YoutubeUploadJob[]>([]);
   const [youtubeJobsAvailable, setYoutubeJobsAvailable] = useState<boolean>(false);
   const [tiktokAccounts, setTiktokAccounts] = useState<TiktokAccount[]>([]);
@@ -334,21 +338,32 @@ export default function App() {
     async (options?: { accessKeyOverride?: string; detectCompletions?: boolean }) => {
       setBlogError(null);
       try {
-        const [targetsRes, jobsRes, ytChRes, ytJobsRes, ttAccRes, ttJobsRes, bgmRes] =
-          await Promise.all([
-            draftRepository.listBlogTargets(options?.accessKeyOverride),
-            draftRepository.listPublishJobs(100, options?.accessKeyOverride),
-            draftRepository.listYoutubeChannels(options?.accessKeyOverride),
-            draftRepository.listYoutubeUploadJobs(100, options?.accessKeyOverride),
-            draftRepository.listTiktokAccounts(options?.accessKeyOverride),
-            draftRepository.listTiktokUploadJobs(100, options?.accessKeyOverride),
-            draftRepository.listBgmTracks(options?.accessKeyOverride),
-          ]);
+        const [
+          targetsRes,
+          jobsRes,
+          ytChRes,
+          ytPresetsRes,
+          ytJobsRes,
+          ttAccRes,
+          ttJobsRes,
+          bgmRes,
+        ] = await Promise.all([
+          draftRepository.listBlogTargets(options?.accessKeyOverride),
+          draftRepository.listPublishJobs(100, options?.accessKeyOverride),
+          draftRepository.listYoutubeChannels(options?.accessKeyOverride),
+          draftRepository.listYoutubePresets(options?.accessKeyOverride),
+          draftRepository.listYoutubeUploadJobs(100, options?.accessKeyOverride),
+          draftRepository.listTiktokAccounts(options?.accessKeyOverride),
+          draftRepository.listTiktokUploadJobs(100, options?.accessKeyOverride),
+          draftRepository.listBgmTracks(options?.accessKeyOverride),
+        ]);
         setBlogTargetsAvailable(targetsRes.available);
         setBlogTargets(targetsRes.available ? targetsRes.targets : []);
         setPublishJobsAvailable(jobsRes.available);
         setYoutubeChannelsAvailable(ytChRes.available);
         setYoutubeChannels(ytChRes.available ? ytChRes.channels : []);
+        setYoutubePresetsAvailable(ytPresetsRes.available);
+        setYoutubePresets(ytPresetsRes.available ? ytPresetsRes.presets : []);
         setYoutubeJobsAvailable(ytJobsRes.available);
         setTiktokAccountsAvailable(ttAccRes.available);
         setTiktokAccounts(ttAccRes.available ? ttAccRes.accounts : []);
@@ -1560,6 +1575,55 @@ export default function App() {
     }
   };
 
+  const handleSaveYoutubePreset = async (
+    input: SaveYoutubePresetInput
+  ): Promise<YoutubePreset | null> => {
+    setBlogError(null);
+    try {
+      const saved = await draftRepository.saveYoutubePreset(input);
+      setYoutubePresets((prev) => {
+        const exists = prev.some((p) => p.id === saved.id);
+        return exists ? prev.map((p) => (p.id === saved.id ? saved : p)) : [...prev, saved];
+      });
+      showSyncNotice(
+        'success',
+        input.id
+          ? `YouTubeプリセット「${saved.name}」を更新しました`
+          : `YouTubeプリセット「${saved.name}」を保存しました`
+      );
+      return saved;
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        const msg =
+          err instanceof Error ? err.message : 'YouTubeプリセットの保存に失敗しました。';
+        setBlogError(msg);
+        showSyncNotice('error', msg);
+      }
+      return null;
+    }
+  };
+
+  const handleDeleteYoutubePreset = async (id: string): Promise<boolean> => {
+    setBlogError(null);
+    try {
+      await draftRepository.deleteYoutubePreset(id);
+      setYoutubePresets((prev) => prev.filter((p) => p.id !== id));
+      showSyncNotice('success', 'YouTubeプリセットを削除しました');
+      return true;
+    } catch (err: unknown) {
+      if (err instanceof UnauthorizedError) {
+        triggerUnauthorizedPrompt(err.message);
+      } else {
+        setBlogError(
+          err instanceof Error ? err.message : 'YouTubeプリセットの削除に失敗しました。'
+        );
+      }
+      return false;
+    }
+  };
+
   const handleUploadToYoutube = async (input: EnqueueYoutubeUploadInput): Promise<boolean> => {
     setBlogError(null);
     try {
@@ -2306,6 +2370,8 @@ export default function App() {
             youtubeChannels={youtubeChannels}
             youtubeUploadJobs={youtubeUploadJobs}
             isYoutubeTableAvailable={youtubeChannelsAvailable && youtubeJobsAvailable}
+            youtubePresets={youtubePresets}
+            isYoutubePresetTableAvailable={youtubePresetsAvailable}
             tiktokAccounts={tiktokAccounts}
             tiktokUploadJobs={tiktokUploadJobs}
             isTiktokTableAvailable={tiktokAccountsAvailable && tiktokJobsAvailable}
@@ -2321,6 +2387,7 @@ export default function App() {
             onDeleteJob={handleDeleteRecordJob}
             onRetryJob={handleRetryRecordJob}
             onUploadToYoutube={handleUploadToYoutube}
+            onSaveYoutubePreset={handleSaveYoutubePreset}
             onCancelYoutubeJob={handleCancelYoutubeJob}
             onDeleteYoutubeJob={handleDeleteYoutubeJob}
             onOpenYoutubeSettings={() => void handleSwitchToTemplates('youtube')}
@@ -2342,6 +2409,9 @@ export default function App() {
             isPublishTableAvailable={publishJobsAvailable}
             youtubeChannels={youtubeChannels}
             isYoutubeTableAvailable={youtubeChannelsAvailable}
+            youtubePresets={youtubePresets}
+            isYoutubePresetTableAvailable={youtubePresetsAvailable}
+            bgmTracks={bgmTracks}
             tiktokAccounts={tiktokAccounts}
             isTiktokTableAvailable={tiktokAccountsAvailable}
             blogErrorMessage={blogError}
@@ -2358,6 +2428,8 @@ export default function App() {
             onDeleteBlogTarget={handleDeleteBlogTarget}
             onSaveYoutubeChannel={handleSaveYoutubeChannel}
             onDeleteYoutubeChannel={handleDeleteYoutubeChannel}
+            onSaveYoutubePreset={handleSaveYoutubePreset}
+            onDeleteYoutubePreset={handleDeleteYoutubePreset}
             onSaveTiktokAccount={handleSaveTiktokAccount}
             onDeleteTiktokAccount={handleDeleteTiktokAccount}
             onCancelPublishJob={handleCancelPublishJob}

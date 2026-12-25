@@ -389,6 +389,55 @@ export interface SaveYoutubeChannelInput {
 }
 
 /**
+ * Raw row schema returned by PostgREST `youtube_presets` table.
+ */
+export interface YoutubePresetRecord {
+  id: string;
+  name?: string | null;
+  description?: string | null;
+  tags?: string | null;
+  category_id?: string | null;
+  visibility?: YoutubeVisibility | string | null;
+  bgm_filename?: string | null;
+  bgm_volume?: number | null;
+  ed_bgm_filename?: string | null;
+  ed_bgm_volume?: number | null;
+  sort_order?: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface YoutubePreset {
+  id: string;
+  name: string;
+  description: string;
+  tags: string;
+  categoryId: string | null;
+  visibility: YoutubeVisibility | null;
+  bgmFilename: string | null;
+  bgmVolume: number | null;
+  edBgmFilename: string | null;
+  edBgmVolume: number | null;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SaveYoutubePresetInput {
+  id?: string | null;
+  name: string;
+  description: string;
+  tags: string;
+  categoryId: string | null;
+  visibility: YoutubeVisibility | null;
+  bgmFilename: string | null;
+  bgmVolume: number | null;
+  edBgmFilename: string | null;
+  edBgmVolume: number | null;
+  sortOrder?: number;
+}
+
+/**
  * Raw row schema returned by PostgREST `youtube_upload_jobs` table.
  */
 export interface YoutubeUploadJobRecord {

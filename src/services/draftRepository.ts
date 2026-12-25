@@ -31,6 +31,7 @@ import {
   SaveBlogTargetInput,
   SaveTiktokAccountInput,
   SaveYoutubeChannelInput,
+  SaveYoutubePresetInput,
   ScenarioConfig,
   ScriptTemplate,
   ScriptTemplateKind,
@@ -42,12 +43,15 @@ import {
   TiktokUploadJobStatus,
   YoutubeChannel,
   YoutubeChannelRecord,
+  YoutubePreset,
+  YoutubePresetRecord,
   YoutubeUploadJob,
   YoutubeUploadJobRecord,
   YoutubeUploadJobStatus,
   YoutubeVisibility,
 } from '../types';
 import { parseBlogContent } from '../utils/parser';
+import { formatYoutubeTagsForUpload } from '../utils/youtubeTags';
 
 export const POSTGREST_BASE_URL = 'https://micchy.synology.me:9945';
 export const ACCESS_KEY_STORAGE_KEY = 'editor_access_key';
@@ -396,6 +400,46 @@ function mapYoutubeChannelRow(row: YoutubeChannelRecord): YoutubeChannel {
     defaultMadeForKids: Boolean(row.default_made_for_kids),
     hasCredentials: Boolean(row.has_credentials),
     sortOrder: typeof row.sort_order === 'number' && Number.isFinite(row.sort_order) ? row.sort_order : 0,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function normalizeNullableYoutubeVisibility(value: unknown): YoutubeVisibility | null {
+  if (value === 'private' || value === 'unlisted' || value === 'public') return value;
+  return null;
+}
+
+function normalizeNullableBgmVolume(value: unknown): number | null {
+  if (value === null || value === undefined || String(value).trim() === '') return null;
+  const n = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(5, Math.min(100, Math.round(n)));
+}
+
+function mapYoutubePresetRow(row: YoutubePresetRecord): YoutubePreset {
+  const sortNum = typeof row.sort_order === 'number' ? row.sort_order : Number(row.sort_order);
+  return {
+    id: row.id,
+    name: typeof row.name === 'string' && row.name.trim() ? row.name : '無題プリセット',
+    description: typeof row.description === 'string' ? row.description : '',
+    tags: typeof row.tags === 'string' ? row.tags : '',
+    categoryId:
+      typeof row.category_id === 'string' && row.category_id.trim()
+        ? row.category_id.trim()
+        : null,
+    visibility: normalizeNullableYoutubeVisibility(row.visibility),
+    bgmFilename:
+      typeof row.bgm_filename === 'string' && row.bgm_filename.trim()
+        ? row.bgm_filename.trim()
+        : null,
+    bgmVolume: normalizeNullableBgmVolume(row.bgm_volume),
+    edBgmFilename:
+      typeof row.ed_bgm_filename === 'string' && row.ed_bgm_filename.trim()
+        ? row.ed_bgm_filename.trim()
+        : null,
+    edBgmVolume: normalizeNullableBgmVolume(row.ed_bgm_volume),
+    sortOrder: Number.isFinite(sortNum) ? Math.round(sortNum) : 0,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -1425,6 +1469,88 @@ class PostgrestDraftRepository {
     });
   }
 
+  async listYoutubePresets(
+    accessKeyOverride?: string
+  ): Promise<{ available: boolean; presets: YoutubePreset[] }> {
+    try {
+      const res = await postgrestFetch(
+        '/youtube_presets?select=*&order=sort_order.asc,updated_at.desc',
+        { method: 'GET', accessKeyOverride }
+      );
+      const rows = (await res.json()) as YoutubePresetRecord[];
+      if (!Array.isArray(rows)) return { available: true, presets: [] };
+      return { available: true, presets: rows.map(mapYoutubePresetRow) };
+    } catch (err: unknown) {
+      if (err instanceof ApiRequestError && err.status === 404) {
+        return { available: false, presets: [] };
+      }
+      throw err;
+    }
+  }
+
+  async saveYoutubePreset(input: SaveYoutubePresetInput): Promise<YoutubePreset> {
+    const now = new Date().toISOString();
+    const bgmFilename = input.bgmFilename && input.bgmFilename.trim() ? input.bgmFilename.trim() : null;
+    const edBgmFilename =
+      input.edBgmFilename && input.edBgmFilename.trim() ? input.edBgmFilename.trim() : null;
+    const body: Record<string, unknown> = {
+      name: input.name.trim() || '無題プリセット',
+      description: input.description,
+      tags: input.tags.trim(),
+      category_id: input.categoryId && input.categoryId.trim() ? input.categoryId.trim() : null,
+      visibility: input.visibility || null,
+      bgm_filename: bgmFilename,
+      bgm_volume:
+        bgmFilename && typeof input.bgmVolume === 'number' && Number.isFinite(input.bgmVolume)
+          ? Math.max(5, Math.min(100, Math.round(input.bgmVolume)))
+          : null,
+      ed_bgm_filename: edBgmFilename,
+      ed_bgm_volume:
+        edBgmFilename && typeof input.edBgmVolume === 'number' && Number.isFinite(input.edBgmVolume)
+          ? Math.max(5, Math.min(100, Math.round(input.edBgmVolume)))
+          : null,
+      sort_order:
+        typeof input.sortOrder === 'number' && Number.isFinite(input.sortOrder)
+          ? Math.round(input.sortOrder)
+          : 0,
+      updated_at: now,
+    };
+
+    if (input.id && input.id.trim()) {
+      const encodedId = assertValidDocumentId(input.id.trim());
+      const res = await postgrestFetch(`/youtube_presets?id=eq.${encodedId}`, {
+        method: 'PATCH',
+        extraHeaders: { Prefer: 'return=representation' },
+        body,
+      });
+      const data = (await res.json()) as YoutubePresetRecord | YoutubePresetRecord[];
+      const row = Array.isArray(data) ? data[0] : data;
+      if (!row || !row.id) {
+        throw new ApiRequestError(500, 'YouTube プリセットの更新レスポンスが空でした。');
+      }
+      return mapYoutubePresetRow(row);
+    }
+
+    const res = await postgrestFetch('/youtube_presets', {
+      method: 'POST',
+      extraHeaders: { Prefer: 'return=representation' },
+      body,
+    });
+    const data = (await res.json()) as YoutubePresetRecord | YoutubePresetRecord[];
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || !row.id) {
+      throw new ApiRequestError(500, 'YouTube プリセットの作成レスポンスが空でした。');
+    }
+    return mapYoutubePresetRow(row);
+  }
+
+  async deleteYoutubePreset(id: string): Promise<void> {
+    const encodedId = assertValidDocumentId(id);
+    await postgrestFetch(`/youtube_presets?id=eq.${encodedId}`, {
+      method: 'DELETE',
+    });
+  }
+
   async listYoutubeUploadJobs(
     limit = 100,
     accessKeyOverride?: string
@@ -1462,7 +1588,7 @@ class PostgrestDraftRepository {
       video_format: input.videoFormat,
       title: input.title.trim().slice(0, 100) || '無題',
       description: input.description,
-      tags: input.tags.trim(),
+      tags: formatYoutubeTagsForUpload(input.tags),
       category_id: input.categoryId.trim() || '24',
       visibility: input.visibility,
       publish_at: input.publishAt || null,

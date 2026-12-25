@@ -9,9 +9,11 @@ import {
   EnqueueTiktokUploadInput,
   EnqueueYoutubeUploadInput,
   RecordJob,
+  SaveYoutubePresetInput,
   TiktokAccount,
   TiktokUploadJob,
   YoutubeChannel,
+  YoutubePreset,
   YoutubeUploadJob,
 } from '../types';
 import YoutubeUploadModal from './YoutubeUploadModal';
@@ -45,6 +47,8 @@ interface RecordQueueViewProps {
   youtubeChannels: YoutubeChannel[];
   youtubeUploadJobs: YoutubeUploadJob[];
   isYoutubeTableAvailable: boolean;
+  youtubePresets: YoutubePreset[];
+  isYoutubePresetTableAvailable: boolean;
   tiktokAccounts: TiktokAccount[];
   tiktokUploadJobs: TiktokUploadJob[];
   isTiktokTableAvailable: boolean;
@@ -57,6 +61,7 @@ interface RecordQueueViewProps {
   onDeleteJob: (jobId: string) => void;
   onRetryJob: (job: RecordJob) => void;
   onUploadToYoutube: (input: EnqueueYoutubeUploadInput) => Promise<boolean>;
+  onSaveYoutubePreset: (input: SaveYoutubePresetInput) => Promise<YoutubePreset | null>;
   onCancelYoutubeJob: (jobId: string) => Promise<boolean>;
   onDeleteYoutubeJob: (jobId: string) => Promise<boolean>;
   onOpenYoutubeSettings: () => void;
@@ -126,6 +131,8 @@ export default function RecordQueueView({
   youtubeChannels,
   youtubeUploadJobs,
   isYoutubeTableAvailable,
+  youtubePresets,
+  isYoutubePresetTableAvailable,
   tiktokAccounts,
   tiktokUploadJobs,
   isTiktokTableAvailable,
@@ -138,6 +145,7 @@ export default function RecordQueueView({
   onDeleteJob,
   onRetryJob,
   onUploadToYoutube,
+  onSaveYoutubePreset,
   onCancelYoutubeJob,
   onDeleteYoutubeJob,
   onOpenYoutubeSettings,
@@ -792,9 +800,12 @@ export default function RecordQueueView({
           job={youtubeModalJob}
           channels={youtubeChannels}
           isYoutubeTableAvailable={isYoutubeTableAvailable}
+          presets={youtubePresets}
+          isPresetTableAvailable={isYoutubePresetTableAvailable}
           bgmTracks={bgmTracks}
           isBgmTableAvailable={isBgmTableAvailable}
           onRefreshBgmTracks={onRefresh}
+          onSavePreset={onSaveYoutubePreset}
           onClose={() => setYoutubeModalJob(null)}
           onOpenYoutubeSettings={onOpenYoutubeSettings}
           onSubmit={onUploadToYoutube}
