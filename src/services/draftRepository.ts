@@ -7,6 +7,7 @@ import {
   BgmTrack,
   BgmTrackRecord,
   BlogContentMode,
+  BlogProvider,
   BlogTarget,
   BlogTargetRecord,
   BlogVisibility,
@@ -319,6 +320,10 @@ function mapScriptTemplateRow(row: ScriptTemplateRecord): ScriptTemplate {
   };
 }
 
+function normalizeBlogProvider(value: unknown): BlogProvider {
+  return value === 'note' ? 'note' : 'hatena';
+}
+
 function normalizeBlogContentMode(value: unknown): BlogContentMode {
   if (value === 'plain' || value === 'html-raw') return value;
   return 'html-wysiwyg';
@@ -346,7 +351,7 @@ function mapBlogTargetRow(row: BlogTargetRecord): BlogTarget {
   return {
     id: row.id,
     name: typeof row.name === 'string' && row.name.trim() ? row.name : '無題ブログ',
-    provider: 'hatena',
+    provider: normalizeBlogProvider(row.provider),
     hatenaId: typeof row.hatena_id === 'string' ? row.hatena_id : '',
     blogId: typeof row.blog_id === 'string' ? row.blog_id : '',
     endpointUrl: typeof row.endpoint_url === 'string' ? row.endpoint_url : '',

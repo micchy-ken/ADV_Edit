@@ -1417,7 +1417,12 @@ export default function App() {
         const exists = prev.some((b) => b.id === saved.id);
         return exists ? prev.map((b) => (b.id === saved.id ? saved : b)) : [...prev, saved];
       });
-      showSyncNotice('success', `ブログ連携「${saved.name}」を暗号化保存しました`);
+      showSyncNotice(
+        'success',
+        saved.provider === 'note'
+          ? `ブログ「${saved.name}」（note・コピー専用）を保存しました`
+          : `ブログ連携「${saved.name}」を暗号化保存しました`
+      );
       return true;
     } catch (err: unknown) {
       if (err instanceof UnauthorizedError) {

@@ -211,7 +211,7 @@ export interface ScriptTemplate {
   updatedAt: string;
 }
 
-export type BlogProvider = 'hatena';
+export type BlogProvider = 'hatena' | 'note';
 export type BlogContentMode = 'html-wysiwyg' | 'plain' | 'html-raw';
 export type BlogVisibility = 'draft' | 'publish';
 export type PublishJobStatus = 'queued' | 'publishing' | 'done' | 'failed' | 'canceled';

@@ -7,6 +7,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   BgmTrack,
   BlogContentMode,
+  BlogProvider,
   BlogTarget,
   BlogVisibility,
   PublishJob,
@@ -218,6 +219,7 @@ export default function TemplateManagerView({
 
   // Blog Target editor state
   const [editingBlogId, setEditingBlogId] = useState<string | 'new' | null>(null);
+  const [blogProvider, setBlogProvider] = useState<BlogProvider>('hatena');
   const [blogName, setBlogName] = useState('');
   const [blogHatenaId, setBlogHatenaId] = useState('');
   const [blogDomainId, setBlogDomainId] = useState('');
@@ -375,6 +377,7 @@ export default function TemplateManagerView({
   // --- Blog Target Handlers ---
   const openCreateBlog = () => {
     setEditingBlogId('new');
+    setBlogProvider('hatena');
     setBlogName('');
     setBlogHatenaId('');
     setBlogDomainId('');
@@ -393,9 +396,13 @@ export default function TemplateManagerView({
   const openEditBlog = (target: BlogTarget) => {
     const cleanHatenaId = normalizeHatenaId(target.hatenaId);
     const cleanBlogId = normalizeHatenaBlogId(target.blogId);
-    const defaultEndpoint = `https://blog.hatena.ne.jp/${cleanHatenaId}/${cleanBlogId}/atom/entry`;
+    const defaultEndpoint =
+      cleanHatenaId && cleanBlogId
+        ? `https://blog.hatena.ne.jp/${cleanHatenaId}/${cleanBlogId}/atom/entry`
+        : '';
     const cleanEndpoint = normalizeHatenaEndpointUrl(target.endpointUrl, cleanHatenaId, cleanBlogId);
     setEditingBlogId(target.id);
+    setBlogProvider(target.provider);
     setBlogName(target.name);
     setBlogHatenaId(cleanHatenaId);
     setBlogDomainId(cleanBlogId);
@@ -429,8 +436,44 @@ export default function TemplateManagerView({
       ? `https://blog.hatena.ne.jp/${normalizedHatenaIdPreview}/${normalizedBlogIdPreview}/atom/entry`
       : '');
 
+  const editingBlogTarget =
+    editingBlogId && editingBlogId !== 'new' ? blogTargetById.get(editingBlogId) || null : null;
+  const isNoteBlogForm = blogProvider === 'note';
+  const needsHatenaApiKey =
+    blogProvider === 'hatena' &&
+    (editingBlogId === 'new' || !editingBlogTarget?.hasCredentials);
+
   const handleSubmitBlog = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!blogName.trim() || isSavingBlog) return;
+
+    const parsedOrder = Number(blogSortOrder);
+    const sortOrder = Number.isFinite(parsedOrder) ? Math.round(parsedOrder) : 0;
+
+    if (blogProvider === 'note') {
+      setIsSavingBlog(true);
+      try {
+        const ok = await onSaveBlogTarget({
+          id: editingBlogId === 'new' ? null : editingBlogId,
+          name: blogName.trim(),
+          provider: 'note',
+          hatenaId: '',
+          blogId: '',
+          endpointUrl: '',
+          contentMode: 'plain',
+          defaultHeaderId: blogHeaderId || null,
+          defaultFooterId: blogFooterId || null,
+          defaultVisibility: 'draft',
+          defaultCategories: '',
+          sortOrder,
+        });
+        if (ok) closeBlogForm();
+      } finally {
+        setIsSavingBlog(false);
+      }
+      return;
+    }
+
     const cleanHatenaId = normalizeHatenaId(blogHatenaId);
     const cleanBlogId = normalizeHatenaBlogId(blogDomainId);
     const cleanEndpointUrl = normalizeHatenaEndpointUrl(
@@ -438,16 +481,14 @@ export default function TemplateManagerView({
       cleanHatenaId,
       cleanBlogId
     );
-    if (!blogName.trim() || !cleanHatenaId || !cleanBlogId || isSavingBlog) return;
-    if (editingBlogId === 'new' && !blogApiKey.trim()) return;
+    if (!cleanHatenaId || !cleanBlogId) return;
+    if (needsHatenaApiKey && !blogApiKey.trim()) return;
 
     setBlogHatenaId(cleanHatenaId);
     setBlogDomainId(cleanBlogId);
     setBlogEndpointUrl(cleanEndpointUrl);
 
     setIsSavingBlog(true);
-    const parsedOrder = Number(blogSortOrder);
-    const sortOrder = Number.isFinite(parsedOrder) ? Math.round(parsedOrder) : 0;
     try {
       const ok = await onSaveBlogTarget({
         id: editingBlogId === 'new' ? null : editingBlogId,
@@ -745,7 +786,7 @@ export default function TemplateManagerView({
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 disabled:text-slate-500 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
-              <span>はてなブログを登録</span>
+              <span>ブログを登録</span>
             </button>
           )}
 
@@ -1182,7 +1223,7 @@ export default function TemplateManagerView({
                 <div className="flex items-center gap-2">
                   <Globe className="w-4 h-4 text-teal-700" />
                   <h2 className="text-sm sm:text-base font-bold text-slate-900">
-                    {editingBlogId === 'new' ? 'はてなブログ連携を登録' : 'はてなブログ連携を編集'}
+                    {editingBlogId === 'new' ? 'ブログを登録' : 'ブログ設定を編集'}
                   </h2>
                 </div>
                 <button
@@ -1195,6 +1236,28 @@ export default function TemplateManagerView({
                 </button>
               </div>
 
+              <div className="space-y-1">
+                <label htmlFor="blog-provider" className="block text-xs font-semibold text-slate-700">
+                  ブログサービス
+                </label>
+                <select
+                  id="blog-provider"
+                  value={blogProvider}
+                  onChange={(e) => setBlogProvider(e.target.value as BlogProvider)}
+                  className="w-full px-3 py-2 text-sm font-semibold bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
+                >
+                  <option value="hatena">はてなブログ（API連携・自動投稿対応）</option>
+                  <option value="note">note（コピー専用・ヘッダ／フッタ設定のみ）</option>
+                </select>
+              </div>
+
+              {isNoteBlogForm && (
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600 leading-relaxed">
+                  <strong>note はコピー専用です。</strong>
+                  ヘッダとフッタのみ設定でき、シナリオ詳細モーダルで選択すると自動でヘッダ・フッタがセットされます（API 投稿は不可・全文コピーのみ利用可能）。
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div className="sm:col-span-3 space-y-1">
                   <label htmlFor="blog-name" className="block text-xs font-semibold text-slate-700">
@@ -1206,7 +1269,7 @@ export default function TemplateManagerView({
                     required
                     value={blogName}
                     onChange={(e) => setBlogName(e.target.value)}
-                    placeholder="例: メインのはてなブログ"
+                    placeholder={isNoteBlogForm ? '例: note' : '例: メインのはてなブログ'}
                     className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
                   />
                 </div>
@@ -1225,97 +1288,101 @@ export default function TemplateManagerView({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label htmlFor="blog-hatena-id" className="block text-xs font-semibold text-slate-700">
-                    はてなID
-                  </label>
-                  <input
-                    id="blog-hatena-id"
-                    type="text"
-                    required
-                    value={blogHatenaId}
-                    onChange={(e) => setBlogHatenaId(e.target.value)}
-                    onBlur={() => {
-                      const clean = normalizeHatenaId(blogHatenaId);
-                      if (clean !== blogHatenaId) setBlogHatenaId(clean);
-                    }}
-                    placeholder="例: micchy-kensuke"
-                    className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
-                  />
-                </div>
+              {!isNoteBlogForm && (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label htmlFor="blog-hatena-id" className="block text-xs font-semibold text-slate-700">
+                        はてなID
+                      </label>
+                      <input
+                        id="blog-hatena-id"
+                        type="text"
+                        required
+                        value={blogHatenaId}
+                        onChange={(e) => setBlogHatenaId(e.target.value)}
+                        onBlur={() => {
+                          const clean = normalizeHatenaId(blogHatenaId);
+                          if (clean !== blogHatenaId) setBlogHatenaId(clean);
+                        }}
+                        placeholder="例: micchy-kensuke"
+                        className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
+                      />
+                    </div>
 
-                <div className="space-y-1">
-                  <label htmlFor="blog-domain-id" className="block text-xs font-semibold text-slate-700">
-                    ブログID（ドメイン）
-                  </label>
-                  <input
-                    id="blog-domain-id"
-                    type="text"
-                    required
-                    value={blogDomainId}
-                    onChange={(e) => setBlogDomainId(e.target.value)}
-                    onBlur={() => {
-                      const clean = normalizeHatenaBlogId(blogDomainId);
-                      if (clean !== blogDomainId) {
-                        setBlogDomainId(clean);
-                        if (/https?:\/\/.+https?:\/\//i.test(blogEndpointUrl)) {
-                          setBlogEndpointUrl('');
+                    <div className="space-y-1">
+                      <label htmlFor="blog-domain-id" className="block text-xs font-semibold text-slate-700">
+                        ブログID（ドメイン）
+                      </label>
+                      <input
+                        id="blog-domain-id"
+                        type="text"
+                        required
+                        value={blogDomainId}
+                        onChange={(e) => setBlogDomainId(e.target.value)}
+                        onBlur={() => {
+                          const clean = normalizeHatenaBlogId(blogDomainId);
+                          if (clean !== blogDomainId) {
+                            setBlogDomainId(clean);
+                            if (/https?:\/\/.+https?:\/\//i.test(blogEndpointUrl)) {
+                              setBlogEndpointUrl('');
+                            }
+                          }
+                        }}
+                        placeholder="例: micchy-kensuke.hatenablog.com"
+                        className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
+                      />
+                      {blogDomainId.trim() !== '' &&
+                        normalizedBlogIdPreview !== blogDomainId.trim() && (
+                          <p className="text-[11px] text-teal-700">
+                            URL形式を検出しました →{' '}
+                            <code className="font-mono font-semibold bg-teal-50 px-1 py-0.5 rounded">
+                              {normalizedBlogIdPreview}
+                            </code>{' '}
+                            に自動整形されます
+                          </p>
+                        )}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label htmlFor="blog-api-key" className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                      <Lock className="w-3.5 h-3.5 text-teal-700" />
+                      <span>
+                        AtomPub APIキー
+                        {!needsHatenaApiKey && '（変更する場合のみ入力・空欄で既存キーを維持）'}
+                      </span>
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="blog-api-key"
+                        type={showApiKey ? 'text' : 'password'}
+                        required={needsHatenaApiKey}
+                        autoComplete="new-password"
+                        value={blogApiKey}
+                        onChange={(e) => setBlogApiKey(e.target.value)}
+                        placeholder={
+                          needsHatenaApiKey
+                            ? 'はてなブログ設定 > 詳細設定 > AtomPub APIキー'
+                            : '暗号化保存済み（変更しない場合は空欄）'
                         }
-                      }
-                    }}
-                    placeholder="例: micchy-kensuke.hatenablog.com"
-                    className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
-                  />
-                  {blogDomainId.trim() !== '' &&
-                    normalizedBlogIdPreview !== blogDomainId.trim() && (
-                      <p className="text-[11px] text-teal-700">
-                        URL形式を検出しました →{' '}
-                        <code className="font-mono font-semibold bg-teal-50 px-1 py-0.5 rounded">
-                          {normalizedBlogIdPreview}
-                        </code>{' '}
-                        に自動整形されます
-                      </p>
-                    )}
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label htmlFor="blog-api-key" className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                  <Lock className="w-3.5 h-3.5 text-teal-700" />
-                  <span>
-                    AtomPub APIキー
-                    {editingBlogId !== 'new' && '（変更する場合のみ入力・空欄で既存キーを維持）'}
-                  </span>
-                </label>
-                <div className="relative">
-                  <input
-                    id="blog-api-key"
-                    type={showApiKey ? 'text' : 'password'}
-                    required={editingBlogId === 'new'}
-                    autoComplete="new-password"
-                    value={blogApiKey}
-                    onChange={(e) => setBlogApiKey(e.target.value)}
-                    placeholder={
-                      editingBlogId === 'new'
-                        ? 'はてなブログ設定 > 詳細設定 > AtomPub APIキー'
-                        : '暗号化保存済み（変更しない場合は空欄）'
-                    }
-                    className="w-full pl-3 pr-10 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowApiKey((p) => !p)}
-                    aria-label={showApiKey ? 'APIキーを隠す' : 'APIキーを表示'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
-                  >
-                    {showApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-                <p className="text-[11px] text-slate-500">
-                  送信された API キーは PostgreSQL 内で即座に AES-256 暗号化され、ブラウザへは二度と返却されません。
-                </p>
-              </div>
+                        className="w-full pl-3 pr-10 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowApiKey((p) => !p)}
+                        aria-label={showApiKey ? 'APIキーを隠す' : 'APIキーを表示'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                      >
+                        {showApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      送信された API キーは PostgreSQL 内で即座に AES-256 暗号化され、ブラウザへは二度と返却されません。
+                    </p>
+                  </div>
+                </>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
@@ -1357,84 +1424,88 @@ export default function TemplateManagerView({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="space-y-1">
-                  <label htmlFor="blog-content-mode" className="block text-xs font-semibold text-slate-700">
-                    編集モード（本文形式）
-                  </label>
-                  <select
-                    id="blog-content-mode"
-                    value={blogContentMode}
-                    onChange={(e) => setBlogContentMode(e.target.value as BlogContentMode)}
-                    className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
-                  >
-                    <option value="html-wysiwyg">見たままモード（既定）</option>
-                    <option value="plain">はてな記法 / Markdown</option>
-                    <option value="html-raw">HTMLそのまま</option>
-                  </select>
-                </div>
+              {!isNoteBlogForm && (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="space-y-1">
+                      <label htmlFor="blog-content-mode" className="block text-xs font-semibold text-slate-700">
+                        編集モード（本文形式）
+                      </label>
+                      <select
+                        id="blog-content-mode"
+                        value={blogContentMode}
+                        onChange={(e) => setBlogContentMode(e.target.value as BlogContentMode)}
+                        className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
+                      >
+                        <option value="html-wysiwyg">見たままモード（既定）</option>
+                        <option value="plain">はてな記法 / Markdown</option>
+                        <option value="html-raw">HTMLそのまま</option>
+                      </select>
+                    </div>
 
-                <div className="space-y-1">
-                  <label htmlFor="blog-visibility" className="block text-xs font-semibold text-slate-700">
-                    既定の公開設定
-                  </label>
-                  <select
-                    id="blog-visibility"
-                    value={blogVisibility}
-                    onChange={(e) => setBlogVisibility(e.target.value as BlogVisibility)}
-                    className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
-                  >
-                    <option value="draft">下書き保存（安全）</option>
-                    <option value="publish">公開投稿</option>
-                  </select>
-                </div>
+                    <div className="space-y-1">
+                      <label htmlFor="blog-visibility" className="block text-xs font-semibold text-slate-700">
+                        既定の公開設定
+                      </label>
+                      <select
+                        id="blog-visibility"
+                        value={blogVisibility}
+                        onChange={(e) => setBlogVisibility(e.target.value as BlogVisibility)}
+                        className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
+                      >
+                        <option value="draft">下書き保存（安全）</option>
+                        <option value="publish">公開投稿</option>
+                      </select>
+                    </div>
 
-                <div className="space-y-1">
-                  <label htmlFor="blog-categories" className="block text-xs font-semibold text-slate-700">
-                    既定カテゴリ（カンマ区切り）
-                  </label>
-                  <input
-                    id="blog-categories"
-                    type="text"
-                    value={blogCategories}
-                    onChange={(e) => setBlogCategories(e.target.value)}
-                    placeholder="例: ADV,小説"
-                    className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
-                  />
-                </div>
-              </div>
+                    <div className="space-y-1">
+                      <label htmlFor="blog-categories" className="block text-xs font-semibold text-slate-700">
+                        既定カテゴリ（カンマ区切り）
+                      </label>
+                      <input
+                        id="blog-categories"
+                        type="text"
+                        value={blogCategories}
+                        onChange={(e) => setBlogCategories(e.target.value)}
+                        placeholder="例: ADV,小説"
+                        className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700"
+                      />
+                    </div>
+                  </div>
 
-              <div className="space-y-1">
-                <label htmlFor="blog-endpoint" className="block text-xs font-semibold text-slate-700">
-                  AtomPub エンドポイントURL（空欄で自動生成）
-                </label>
-                <input
-                  id="blog-endpoint"
-                  type="url"
-                  value={blogEndpointUrl}
-                  onChange={(e) => setBlogEndpointUrl(e.target.value)}
-                  onBlur={() => {
-                    const clean = normalizeHatenaEndpointUrl(
-                      blogEndpointUrl,
-                      normalizedHatenaIdPreview,
-                      normalizedBlogIdPreview
-                    );
-                    if (clean !== blogEndpointUrl) setBlogEndpointUrl(clean);
-                  }}
-                  placeholder={
-                    normalizedHatenaIdPreview && normalizedBlogIdPreview
-                      ? `https://blog.hatena.ne.jp/${normalizedHatenaIdPreview}/${normalizedBlogIdPreview}/atom/entry`
-                      : 'https://blog.hatena.ne.jp/{はてなID}/{ブログID}/atom/entry'
-                  }
-                  className="w-full px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-300 rounded-lg text-slate-800 focus:bg-white focus:border-teal-700"
-                />
-                {normalizedEndpointPreview && (
-                  <p className="text-[11px] text-slate-500 break-all">
-                    送信先:{' '}
-                    <code className="font-mono text-slate-700">{normalizedEndpointPreview}</code>
-                  </p>
-                )}
-              </div>
+                  <div className="space-y-1">
+                    <label htmlFor="blog-endpoint" className="block text-xs font-semibold text-slate-700">
+                      AtomPub エンドポイントURL（空欄で自動生成）
+                    </label>
+                    <input
+                      id="blog-endpoint"
+                      type="url"
+                      value={blogEndpointUrl}
+                      onChange={(e) => setBlogEndpointUrl(e.target.value)}
+                      onBlur={() => {
+                        const clean = normalizeHatenaEndpointUrl(
+                          blogEndpointUrl,
+                          normalizedHatenaIdPreview,
+                          normalizedBlogIdPreview
+                        );
+                        if (clean !== blogEndpointUrl) setBlogEndpointUrl(clean);
+                      }}
+                      placeholder={
+                        normalizedHatenaIdPreview && normalizedBlogIdPreview
+                          ? `https://blog.hatena.ne.jp/${normalizedHatenaIdPreview}/${normalizedBlogIdPreview}/atom/entry`
+                          : 'https://blog.hatena.ne.jp/{はてなID}/{ブログID}/atom/entry'
+                      }
+                      className="w-full px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-300 rounded-lg text-slate-800 focus:bg-white focus:border-teal-700"
+                    />
+                    {normalizedEndpointPreview && (
+                      <p className="text-[11px] text-slate-500 break-all">
+                        送信先:{' '}
+                        <code className="font-mono text-slate-700">{normalizedEndpointPreview}</code>
+                      </p>
+                    )}
+                  </div>
+                </>
+              )}
 
               <div className="flex items-center justify-end gap-2 pt-1">
                 <button
@@ -1448,15 +1519,25 @@ export default function TemplateManagerView({
                   type="submit"
                   disabled={
                     !blogName.trim() ||
-                    !blogHatenaId.trim() ||
-                    !blogDomainId.trim() ||
-                    (editingBlogId === 'new' && !blogApiKey.trim()) ||
+                    (!isNoteBlogForm &&
+                      (!blogHatenaId.trim() ||
+                        !blogDomainId.trim() ||
+                        (needsHatenaApiKey && !blogApiKey.trim()))) ||
                     isSavingBlog
                   }
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 rounded-lg cursor-pointer"
                 >
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>{isSavingBlog ? '暗号化保存中...' : '暗号化して保存'}</span>
+                  {isNoteBlogForm ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>{isSavingBlog ? '保存中...' : '保存する'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>{isSavingBlog ? '暗号化保存中...' : '暗号化して保存'}</span>
+                    </>
+                  )}
                 </button>
               </div>
             </form>
@@ -1475,13 +1556,15 @@ export default function TemplateManagerView({
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>はてなブログを登録</span>
+                  <span>ブログを登録</span>
                 </button>
               )}
             </div>
           ) : (
             <div className="space-y-3">
-              {sortedBlogTargets.map((target) => (
+              {sortedBlogTargets.map((target) => {
+                const isNoteTarget = target.provider === 'note';
+                return (
                 <div
                   key={target.id}
                   className="bg-white border border-slate-200 rounded-xl p-4 space-y-3"
@@ -1491,18 +1574,24 @@ export default function TemplateManagerView({
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="text-base font-bold text-slate-900">{target.name}</h3>
                         <span className="px-2 py-0.5 text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 rounded-md">
-                          はてなブログ
+                          {isNoteTarget ? 'note' : 'はてなブログ'}
                         </span>
-                        {target.hasCredentials && (
+                        {isNoteTarget ? (
+                          <span className="px-2 py-0.5 text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 rounded-md">
+                            コピー専用（投稿不可）
+                          </span>
+                        ) : target.hasCredentials ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-md">
                             <Lock className="w-3 h-3" />
                             <span>APIキー暗号化済み</span>
                           </span>
-                        )}
+                        ) : null}
                       </div>
-                      <p className="text-xs font-mono text-slate-500 break-all">
-                        {target.hatenaId} / {target.blogId}
-                      </p>
+                      {!isNoteTarget && (
+                        <p className="text-xs font-mono text-slate-500 break-all">
+                          {target.hatenaId} / {target.blogId}
+                        </p>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -1552,7 +1641,11 @@ export default function TemplateManagerView({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs bg-slate-50 border border-slate-200 rounded-lg p-3">
+                  <div
+                    className={`grid grid-cols-1 sm:grid-cols-2 ${
+                      isNoteTarget ? '' : 'lg:grid-cols-4'
+                    } gap-2 text-xs bg-slate-50 border border-slate-200 rounded-lg p-3`}
+                  >
                     <div>
                       <span className="text-slate-400 block text-[11px]">既定ヘッダ</span>
                       <span className="font-semibold text-slate-800 truncate block">
@@ -1569,21 +1662,26 @@ export default function TemplateManagerView({
                           : 'なし'}
                       </span>
                     </div>
-                    <div>
-                      <span className="text-slate-400 block text-[11px]">既定の公開設定</span>
-                      <span className="font-semibold text-slate-800">
-                        {target.defaultVisibility === 'publish' ? '公開投稿' : '下書き保存'}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 block text-[11px]">本文形式</span>
-                      <span className="font-semibold text-slate-800">
-                        {CONTENT_MODE_LABELS[target.contentMode]}
-                      </span>
-                    </div>
+                    {!isNoteTarget && (
+                      <>
+                        <div>
+                          <span className="text-slate-400 block text-[11px]">既定の公開設定</span>
+                          <span className="font-semibold text-slate-800">
+                            {target.defaultVisibility === 'publish' ? '公開投稿' : '下書き保存'}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block text-[11px]">本文形式</span>
+                          <span className="font-semibold text-slate-800">
+                            {CONTENT_MODE_LABELS[target.contentMode]}
+                          </span>
+                        </div>
+                      </>
+                    )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </>
