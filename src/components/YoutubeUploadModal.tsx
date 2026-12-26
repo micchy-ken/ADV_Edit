@@ -16,6 +16,7 @@ import {
 } from '../types';
 import { draftRepository } from '../services/draftRepository';
 import { parseYoutubeTags } from '../utils/youtubeTags';
+import BgmSelectOptions from './BgmSelectOptions';
 import {
   Bookmark,
   CalendarClock,
@@ -57,14 +58,6 @@ interface YoutubeUploadModalProps {
   onClose: () => void;
   onOpenYoutubeSettings: () => void;
   onSubmit: (input: EnqueueYoutubeUploadInput) => Promise<boolean>;
-}
-
-function formatTrackDuration(sec: number | null | undefined): string {
-  if (sec === null || sec === undefined || !Number.isFinite(sec) || sec <= 0) return '';
-  const total = Math.round(sec);
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return `${m}:${String(s).padStart(2, '0')}`;
 }
 
 function getDefaultScheduleInput(): string {
@@ -808,7 +801,7 @@ export default function YoutubeUploadModal({
                   </p>
                 ) : bgmTracks.length === 0 ? (
                   <p className="text-[11px] text-slate-500">
-                    曲が見つかりません。NAS の <code className="font-mono bg-slate-200/70 px-1 rounded">adv-bgm</code> フォルダに MP3 / WAV / M4A を置くと自動でここに並びます（最大1分ほどで反映）。
+                    曲が見つかりません。NAS の <code className="font-mono bg-slate-200/70 px-1 rounded">adv-bgm</code> フォルダ（サブフォルダ階層にも対応）に MP3 / WAV / M4A を置くと自動でここに並びます（最大1分ほどで反映）。
                   </p>
                 ) : (
                   <div className="space-y-3">
@@ -829,16 +822,11 @@ export default function YoutubeUploadModal({
                           onChange={(e) => setSelectedBgmFilename(e.target.value)}
                           className="w-full px-3 py-2 text-xs sm:text-sm font-medium bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
                         >
-                          <option value="">なし</option>
-                          {bgmTracks.map((track) => {
-                            const dur = formatTrackDuration(track.durationSec);
-                            return (
-                              <option key={track.filename} value={track.filename}>
-                                {track.label}
-                                {dur ? ` (${dur})` : ''}
-                              </option>
-                            );
-                          })}
+                          <BgmSelectOptions
+                            tracks={bgmTracks}
+                            emptyLabel="なし"
+                            selectedFilename={selectedBgmFilename}
+                          />
                         </select>
 
                         {selectedBgmFilename && (
@@ -885,16 +873,11 @@ export default function YoutubeUploadModal({
                           onChange={(e) => setSelectedEdBgmFilename(e.target.value)}
                           className="w-full px-3 py-2 text-xs sm:text-sm font-medium bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
                         >
-                          <option value="">なし</option>
-                          {bgmTracks.map((track) => {
-                            const dur = formatTrackDuration(track.durationSec);
-                            return (
-                              <option key={track.filename} value={track.filename}>
-                                {track.label}
-                                {dur ? ` (${dur})` : ''}
-                              </option>
-                            );
-                          })}
+                          <BgmSelectOptions
+                            tracks={bgmTracks}
+                            emptyLabel="なし"
+                            selectedFilename={selectedEdBgmFilename}
+                          />
                         </select>
 
                         {selectedEdBgmFilename && (

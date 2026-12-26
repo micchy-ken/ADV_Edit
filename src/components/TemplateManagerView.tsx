@@ -26,7 +26,9 @@ import {
   PlayerTargetConfig,
 } from '../services/githubScenarioSync';
 import { resolvePublishJobLink } from '../utils/blogLinks';
+import { formatBgmTrackDisplayName } from '../utils/bgmGroups';
 import { parseYoutubeTags } from '../utils/youtubeTags';
+import BgmSelectOptions from './BgmSelectOptions';
 import { YOUTUBE_CATEGORY_OPTIONS } from './YoutubeUploadModal';
 import {
   AlertCircle,
@@ -559,9 +561,9 @@ export default function TemplateManagerView({
     [youtubePresets]
   );
 
-  const bgmLabelByFilename = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const track of bgmTracks) map.set(track.filename, track.label);
+  const bgmTrackByFilename = useMemo(() => {
+    const map = new Map<string, BgmTrack>();
+    for (const track of bgmTracks) map.set(track.filename, track);
     return map;
   }, [bgmTracks]);
 
@@ -2171,18 +2173,11 @@ export default function TemplateManagerView({
                         onChange={(e) => setYtPresetBgmFilename(e.target.value)}
                         className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
                       >
-                        <option value="">指定なし（変更しない）</option>
-                        {bgmTracks.map((track) => (
-                          <option key={track.filename} value={track.filename}>
-                            {track.label}
-                          </option>
-                        ))}
-                        {ytPresetBgmFilename &&
-                          !bgmTracks.some((t) => t.filename === ytPresetBgmFilename) && (
-                            <option value={ytPresetBgmFilename}>
-                              {ytPresetBgmFilename}（一覧未同期）
-                            </option>
-                          )}
+                        <BgmSelectOptions
+                          tracks={bgmTracks}
+                          emptyLabel="指定なし（変更しない）"
+                          selectedFilename={ytPresetBgmFilename}
+                        />
                       </select>
                       {ytPresetBgmFilename && (
                         <div className="space-y-0.5 pt-0.5">
@@ -2221,18 +2216,11 @@ export default function TemplateManagerView({
                         onChange={(e) => setYtPresetEdBgmFilename(e.target.value)}
                         className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
                       >
-                        <option value="">指定なし（変更しない）</option>
-                        {bgmTracks.map((track) => (
-                          <option key={track.filename} value={track.filename}>
-                            {track.label}
-                          </option>
-                        ))}
-                        {ytPresetEdBgmFilename &&
-                          !bgmTracks.some((t) => t.filename === ytPresetEdBgmFilename) && (
-                            <option value={ytPresetEdBgmFilename}>
-                              {ytPresetEdBgmFilename}（一覧未同期）
-                            </option>
-                          )}
+                        <BgmSelectOptions
+                          tracks={bgmTracks}
+                          emptyLabel="指定なし（変更しない）"
+                          selectedFilename={ytPresetEdBgmFilename}
+                        />
                       </select>
                       {ytPresetEdBgmFilename && (
                         <div className="space-y-0.5 pt-0.5">
@@ -2343,7 +2331,7 @@ export default function TemplateManagerView({
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-teal-50 text-teal-800 border border-teal-200 rounded-full">
                                 <Music className="w-3 h-3" />
                                 <span>
-                                  本編: {bgmLabelByFilename.get(preset.bgmFilename) || preset.bgmFilename}
+                                  本編: {formatBgmTrackDisplayName(preset.bgmFilename, bgmTrackByFilename)}
                                   {preset.bgmVolume !== null ? ` (${preset.bgmVolume}%)` : ''}
                                 </span>
                               </span>
@@ -2352,7 +2340,7 @@ export default function TemplateManagerView({
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200 rounded-full">
                                 <Music className="w-3 h-3" />
                                 <span>
-                                  ED: {bgmLabelByFilename.get(preset.edBgmFilename) || preset.edBgmFilename}
+                                  ED: {formatBgmTrackDisplayName(preset.edBgmFilename, bgmTrackByFilename)}
                                   {preset.edBgmVolume !== null ? ` (${preset.edBgmVolume}%)` : ''}
                                 </span>
                               </span>

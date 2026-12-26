@@ -10,6 +10,7 @@ import {
   RecordJob,
   TiktokAccount,
 } from '../types';
+import BgmSelectOptions from './BgmSelectOptions';
 import {
   AlertCircle,
   Loader2,
@@ -33,14 +34,6 @@ interface TiktokUploadModalProps {
   onClose: () => void;
   onOpenTiktokSettings: () => void;
   onSubmit: (input: EnqueueTiktokUploadInput) => Promise<boolean>;
-}
-
-function formatTrackDuration(sec: number | null | undefined): string {
-  if (sec === null || sec === undefined || !Number.isFinite(sec) || sec <= 0) return '';
-  const total = Math.round(sec);
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return `${m}:${String(s).padStart(2, '0')}`;
 }
 
 export default function TiktokUploadModal({
@@ -289,16 +282,11 @@ export default function TiktokUploadModal({
                           onChange={(e) => setSelectedBgmFilename(e.target.value)}
                           className="w-full px-3 py-2 text-xs sm:text-sm font-medium bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
                         >
-                          <option value="">なし（無音のまま送信・公式音源向け）</option>
-                          {bgmTracks.map((track) => {
-                            const dur = formatTrackDuration(track.durationSec);
-                            return (
-                              <option key={track.filename} value={track.filename}>
-                                {track.label}
-                                {dur ? ` (${dur})` : ''}
-                              </option>
-                            );
-                          })}
+                          <BgmSelectOptions
+                            tracks={bgmTracks}
+                            emptyLabel="なし（無音のまま送信・公式音源向け）"
+                            selectedFilename={selectedBgmFilename}
+                          />
                         </select>
 
                         {selectedBgmFilename && (
@@ -342,16 +330,11 @@ export default function TiktokUploadModal({
                           onChange={(e) => setSelectedEdBgmFilename(e.target.value)}
                           className="w-full px-3 py-2 text-xs sm:text-sm font-medium bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
                         >
-                          <option value="">なし</option>
-                          {bgmTracks.map((track) => {
-                            const dur = formatTrackDuration(track.durationSec);
-                            return (
-                              <option key={track.filename} value={track.filename}>
-                                {track.label}
-                                {dur ? ` (${dur})` : ''}
-                              </option>
-                            );
-                          })}
+                          <BgmSelectOptions
+                            tracks={bgmTracks}
+                            emptyLabel="なし"
+                            selectedFilename={selectedEdBgmFilename}
+                          />
                         </select>
 
                         {selectedEdBgmFilename && (
