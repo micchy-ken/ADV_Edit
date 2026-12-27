@@ -26,6 +26,17 @@ import {
 import { resolvePublishJobLink } from '../utils/blogLinks';
 import { prepareEyecatchImage } from '../utils/imageResize';
 import { draftRepository, EYECATCH_MARKER } from '../services/draftRepository';
+import type { PlayerTargetConfig } from '../services/githubScenarioSync';
+import EmbedLinkGeneratorFrame, {
+  EmbedLinkGeneratorPayload,
+} from './EmbedLinkGeneratorFrame';
+import {
+  findPlaybackLinkPlaceholders,
+  getStoredDraftNoteUrl,
+  PLAY_URL_PLACEHOLDER,
+  setStoredDraftNoteUrl,
+  substitutePlaybackLinkPlaceholders,
+} from '../utils/templatePlaceholders';
 import {
   Archive,
   ArchiveRestore,
@@ -34,6 +45,7 @@ import {
   ArrowUpDown,
   CalendarClock,
   Check,
+  CheckCircle2,
   Copy,
   ExternalLink,
   FileCode2,
@@ -43,6 +55,7 @@ import {
   Globe,
   Image as ImageIcon,
   Info,
+  Link2,
   Loader2,
   Play,
   Plus,
@@ -68,6 +81,8 @@ interface ScenarioListViewProps {
   templates: ScriptTemplate[];
   blogTargets: BlogTarget[];
   publishJobs: PublishJob[];
+  playerTarget: PlayerTargetConfig;
+  onOpenShareLinkModal?: (initialUrl?: string) => void;
   onManageTemplates: (initialTab?: 'header' | 'footer' | 'blogs' | 'publish-jobs') => void;
   onPublishToBlog: (input: {
     documentId: string;
@@ -124,6 +139,8 @@ export default function ScenarioListView({
   templates,
   blogTargets,
   publishJobs,
+  playerTarget,
+  onOpenShareLinkModal,
   onManageTemplates,
   onPublishToBlog,
   onPlayDraft,
@@ -156,6 +173,8 @@ export default function ScenarioListView({
   const [useScheduledPublish, setUseScheduledPublish] = useState<boolean>(false);
   const [scheduledDateTimeInput, setScheduledDateTimeInput] = useState<string>('');
   const [isSubmittingPublish, setIsSubmittingPublish] = useState<boolean>(false);
+  const [noteInitialUrl, setNoteInitialUrl] = useState<string>('');
+  const [noteLinks, setNoteLinks] = useState<EmbedLinkGeneratorPayload | null>(null);
 
   // Per-scenario eyecatch image state (loaded on demand when detail modal opens)
   const [eyecatch, setEyecatch] = useState<DocumentEyecatch | null>(null);
@@ -232,14 +251,66 @@ export default function ScenarioListView({
     [infoDraft, publishJobs]
   );
 
+  const selectedHeaderTemplate = useMemo(
+    () => headerTemplates.find((t) => t.id === selectedHeaderId) ?? null,
+    [headerTemplates, selectedHeaderId]
+  );
+
+  const selectedFooterTemplate = useMemo(
+    () => footerTemplates.find((t) => t.id === selectedFooterId) ?? null,
+    [footerTemplates, selectedFooterId]
+  );
+
+  const detectedLinkPlaceholders = useMemo(
+    () =>
+      findPlaybackLinkPlaceholders(
+        selectedHeaderTemplate?.content,
+        selectedFooterTemplate?.content
+      ),
+    [selectedHeaderTemplate, selectedFooterTemplate]
+  );
+
+  const placeholderSubStatus = useMemo(() => {
+    const headerSub = substitutePlaybackLinkPlaceholders(
+      selectedHeaderTemplate?.content || '',
+      noteLinks
+    );
+    const footerSub = substitutePlaybackLinkPlaceholders(
+      selectedFooterTemplate?.content || '',
+      noteLinks
+    );
+    const replacedTokens = Array.from(
+      new Set([...headerSub.replacedTokens, ...footerSub.replacedTokens])
+    );
+    const unresolvedTokens = Array.from(
+      new Set([...headerSub.unresolvedTokens, ...footerSub.unresolvedTokens])
+    );
+    return { replacedTokens, unresolvedTokens };
+  }, [selectedHeaderTemplate, selectedFooterTemplate, noteLinks]);
+
+  const handleNoteLinksChange = useCallback(
+    (payload: EmbedLinkGeneratorPayload) => {
+      setNoteLinks(payload);
+      setCopiedFullText(false);
+      if (infoDraftId) {
+        setStoredDraftNoteUrl(infoDraftId, payload.articleUrl);
+      }
+    },
+    [infoDraftId]
+  );
+
   const buildCombinedFullText = (options?: { includeEyecatchMarker?: boolean }) => {
     if (!infoDraft) return '';
-    const headerTpl = headerTemplates.find((t) => t.id === selectedHeaderId);
-    const footerTpl = footerTemplates.find((t) => t.id === selectedFooterId);
+    const headerTpl = selectedHeaderTemplate;
+    const footerTpl = selectedFooterTemplate;
 
     const parts: string[] = [];
     if (headerTpl && headerTpl.content.trim().length > 0) {
-      parts.push(headerTpl.content.replace(/\s+$/, ''));
+      const resolvedHeader = substitutePlaybackLinkPlaceholders(
+        headerTpl.content,
+        noteLinks
+      ).text;
+      parts.push(resolvedHeader.replace(/\s+$/, ''));
     }
     if (options?.includeEyecatchMarker) {
       parts.push(EYECATCH_MARKER);
@@ -248,7 +319,11 @@ export default function ScenarioListView({
       parts.push(infoDraft.content.trim());
     }
     if (footerTpl && footerTpl.content.trim().length > 0) {
-      parts.push(footerTpl.content.replace(/^\s+/, ''));
+      const resolvedFooter = substitutePlaybackLinkPlaceholders(
+        footerTpl.content,
+        noteLinks
+      ).text;
+      parts.push(resolvedFooter.replace(/^\s+/, ''));
     }
     return parts.join('\n\n');
   };
@@ -375,6 +450,8 @@ export default function ScenarioListView({
     setInfoDraftId(null);
     setConfirmDeleteInPopup(false);
     setCopiedFullText(false);
+    setNoteInitialUrl('');
+    setNoteLinks(null);
     setEyecatch(null);
     setEyecatchError(null);
     setIsLoadingEyecatch(false);
@@ -409,6 +486,8 @@ export default function ScenarioListView({
     setPublishCategories('');
     setUseScheduledPublish(false);
     setScheduledDateTimeInput('');
+    setNoteInitialUrl(getStoredDraftNoteUrl(draftId));
+    setNoteLinks(null);
 
     // Load scenario's saved eyecatch image on demand
     const seq = ++eyecatchLoadSeqRef.current;
@@ -1612,11 +1691,68 @@ export default function ScenarioListView({
                   )}
                 </div>
 
-                {/* Copy-only notice when note is selected */}
+                {/* Note Embedded Link Generator & Placeholder Auto-Substitution */}
                 {selectedBlogTarget?.provider === 'note' && (
-                  <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2">
-                    <strong>note（コピー専用）</strong>が選択されています。下の「全文コピー」でヘッダ・フッタ付きの本文をコピーして note へ貼り付けてください。
-                  </p>
+                  <div className="pt-2 space-y-2.5 border-t border-slate-200">
+                    <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-2.5 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-950">
+                          <Link2 className="w-3.5 h-3.5 text-emerald-700" />
+                          <span>note 再生リンク生成（{playerTarget.label} 連動）</span>
+                        </span>
+                        <span className="text-[10px] font-mono text-emerald-800 bg-white/80 border border-emerald-200 px-1.5 py-0.5 rounded">
+                          予約文字: {PLAY_URL_PLACEHOLDER}
+                        </span>
+                      </div>
+
+                      <EmbedLinkGeneratorFrame
+                        playerTarget={playerTarget}
+                        compact={true}
+                        initialArticleUrl={noteInitialUrl}
+                        onLinksChange={handleNoteLinksChange}
+                      />
+
+                      {/* Live Placeholder Substitution Feedback */}
+                      {detectedLinkPlaceholders.length > 0 ? (
+                        placeholderSubStatus.replacedTokens.length > 0 &&
+                        placeholderSubStatus.unresolvedTokens.length === 0 ? (
+                          <div className="bg-white border border-emerald-300 rounded-lg px-2.5 py-2 space-y-1">
+                            <p className="text-[11px] font-bold text-emerald-800 flex items-center gap-1.5">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                              <span>
+                                ヘッダ・フッタの{' '}
+                                <code className="font-mono bg-emerald-50 px-1 rounded">
+                                  {placeholderSubStatus.replacedTokens.join(' / ')}
+                                </code>{' '}
+                                に自動代入済み（「全文コピー」に反映されます）
+                              </span>
+                            </p>
+                            {noteLinks?.richCardUrl && (
+                              <p className="text-[10px] font-mono text-slate-500 break-all line-clamp-2">
+                                代入URL: {noteLinks.richCardUrl}
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                            ヘッダ・フッタの{' '}
+                            <code className="font-mono font-bold">
+                              {placeholderSubStatus.unresolvedTokens.join(' / ')}
+                            </code>{' '}
+                            が未代入です。上の欄に note の下書きURL を貼り付けると自動で代入されます。
+                          </p>
+                        )
+                      ) : (
+                        <p className="text-[10.5px] text-slate-600 bg-white/80 border border-slate-200 rounded-lg px-2.5 py-1.5 leading-relaxed">
+                          ヒント：ヘッダやフッタに{' '}
+                          <code className="font-mono font-bold text-teal-800">
+                            {PLAY_URL_PLACEHOLDER}
+                          </code>{' '}
+                          を入れておくと、ここで生成したリッチカード用URLが「全文コピー」時に自動代入されます。
+                        </p>
+                      )}
+                    </div>
+                  </div>
                 )}
 
                 {/* Publish options when a publishable blog is selected */}
@@ -1784,15 +1920,28 @@ export default function ScenarioListView({
                                   : '取消'}
                         </span>
                         {resolvedLink && (
-                          <a
-                            href={resolvedLink.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-0.5 text-teal-700 hover:underline font-semibold shrink-0"
-                          >
-                            <span>{resolvedLink.label}</span>
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {!resolvedLink.isEditUrl && onOpenShareLinkModal && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenShareLinkModal(resolvedLink.url)}
+                                title="この公開URLからビジュノベ再生リンクを生成"
+                                className="inline-flex items-center gap-0.5 text-emerald-700 hover:underline font-semibold cursor-pointer"
+                              >
+                                <Link2 className="w-3 h-3" />
+                                <span>再生リンク</span>
+                              </button>
+                            )}
+                            <a
+                              href={resolvedLink.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-0.5 text-teal-700 hover:underline font-semibold shrink-0"
+                            >
+                              <span>{resolvedLink.label}</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          </div>
                         )}
                       </div>
                       );

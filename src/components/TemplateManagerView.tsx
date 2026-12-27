@@ -27,6 +27,10 @@ import {
   PlayerTargetConfig,
 } from '../services/githubScenarioSync';
 import { resolvePublishJobLink } from '../utils/blogLinks';
+import {
+  PLAY_URL_PLACEHOLDER,
+  PLAYBACK_LINK_PLACEHOLDERS,
+} from '../utils/templatePlaceholders';
 import { formatBgmTrackDisplayName } from '../utils/bgmGroups';
 import { parseYoutubeTags } from '../utils/youtubeTags';
 import BgmSelectOptions from './BgmSelectOptions';
@@ -1052,17 +1056,32 @@ export default function TemplateManagerView({
                   >
                     本文（複数行・HTMLタグ対応）
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const tag = buildPlayerLaunchLinkTag(playerTarget);
-                      setTplContent((prev) => (prev ? `${prev}\n${tag}` : tag));
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-teal-800 bg-teal-50 border border-teal-200 rounded-md hover:bg-teal-100 transition-colors cursor-pointer"
-                  >
-                    <LinkIcon className="w-3 h-3" />
-                    <span>プレイヤー起動リンクを挿入</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTplContent((prev) =>
+                          prev ? `${prev}\n${PLAY_URL_PLACEHOLDER}` : PLAY_URL_PLACEHOLDER
+                        );
+                      }}
+                      title="note選択時に下書きURLから生成されたリッチカード用URLが自動代入されます"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 transition-colors cursor-pointer"
+                    >
+                      <LinkIcon className="w-3 h-3" />
+                      <span>{PLAY_URL_PLACEHOLDER} を挿入（note自動代入）</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const tag = buildPlayerLaunchLinkTag(playerTarget);
+                        setTplContent((prev) => (prev ? `${prev}\n${tag}` : tag));
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-teal-800 bg-teal-50 border border-teal-200 rounded-md hover:bg-teal-100 transition-colors cursor-pointer"
+                    >
+                      <LinkIcon className="w-3 h-3" />
+                      <span>プレイヤー起動リンクを挿入</span>
+                    </button>
+                  </div>
                 </div>
                 <textarea
                   id="tpl-content-input"
@@ -1073,6 +1092,17 @@ export default function TemplateManagerView({
                   placeholder={`${kindLabel}として本文の${activeKind === 'header' ? '先頭' : '末尾'}に付与するテキストを入力してください...`}
                   className="w-full px-3.5 py-2.5 font-mono text-xs sm:text-sm leading-6 bg-slate-50 border border-slate-300 rounded-lg text-slate-900 focus:bg-white focus:border-teal-700"
                 />
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+                  <span className="font-semibold text-slate-600">note 自動代入の予約文字:</span>
+                  {PLAYBACK_LINK_PLACEHOLDERS.filter((p) => p.token !== '{{RICH_URL}}').map((p) => (
+                    <span key={p.token} className="inline-flex items-center gap-1">
+                      <code className="font-mono text-[10.5px] bg-slate-100 text-teal-800 px-1 py-0.5 rounded">
+                        {p.token}
+                      </code>
+                      <span>{p.label}</span>
+                    </span>
+                  ))}
+                </div>
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-1">

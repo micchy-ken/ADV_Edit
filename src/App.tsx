@@ -55,6 +55,7 @@ import ScriptEditorWorkspace, { PreviewOverride } from './components/ScriptEdito
 import RecordQueueView, { formatDurationJapanese } from './components/RecordQueueView';
 import TemplateManagerView, { TemplateManagerTab } from './components/TemplateManagerView';
 import ProductionPreviewModal from './components/ProductionPreviewModal';
+import ShareLinkModal from './components/ShareLinkModal';
 import {
   AlertCircle,
   Bell,
@@ -66,6 +67,7 @@ import {
   Film,
   KeyRound,
   Layers,
+  Link2,
   ListVideo,
   Loader2,
   PenLine,
@@ -154,6 +156,10 @@ export default function App() {
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
   const [view, setView] = useState<AppView>('list');
   const [previewSession, setPreviewSession] = useState<PreviewSession | null>(null);
+  const [shareLinkModal, setShareLinkModal] = useState<{
+    isOpen: boolean;
+    initialUrl?: string;
+  }>({ isOpen: false });
   const [isNavMenuOpen, setIsNavMenuOpen] = useState<boolean>(false);
 
   // Auto-save state
@@ -2121,6 +2127,19 @@ export default function App() {
                   <button
                     type="button"
                     role="menuitem"
+                    onClick={() => {
+                      setIsNavMenuOpen(false);
+                      setShareLinkModal({ isOpen: true });
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm font-medium text-emerald-800 hover:bg-emerald-50 transition-colors cursor-pointer"
+                  >
+                    <Link2 className="w-4 h-4 shrink-0 text-emerald-700" />
+                    <span>再生リンク生成</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
                     disabled={syncState.status === 'syncing'}
                     onClick={() => {
                       setIsNavMenuOpen(false);
@@ -2231,6 +2250,15 @@ export default function App() {
 
           <button
             type="button"
+            onClick={() => setShareLinkModal({ isOpen: true })}
+            className="inline-flex items-center gap-1.5 py-1 text-emerald-800 hover:text-emerald-950 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Link2 className="w-3.5 h-3.5 shrink-0" />
+            <span>再生リンク</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => handleSyncGitHub({ showFeedback: true, forceFresh: true })}
             disabled={syncState.status === 'syncing'}
             className="inline-flex items-center gap-1.5 py-1 hover:text-slate-900 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -2292,6 +2320,15 @@ export default function App() {
               {syncState.errorMessage || 'GitHubからアセットを取得できませんでした。'}
             </span>
           </div>
+          <button
+            type="button"
+            onClick={() => setShareLinkModal({ isOpen: true })}
+            className="inline-flex items-center gap-1.5 py-1 text-emerald-800 hover:text-emerald-950 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Link2 className="w-3.5 h-3.5 shrink-0" />
+            <span>再生リンク</span>
+          </button>
+
           <button
             type="button"
             onClick={() => handleSyncGitHub({ showFeedback: true, forceFresh: true })}
@@ -2470,6 +2507,10 @@ export default function App() {
             templates={templates}
             blogTargets={blogTargets}
             publishJobs={publishJobs}
+            playerTarget={playerTarget}
+            onOpenShareLinkModal={(initialUrl) =>
+              setShareLinkModal({ isOpen: true, initialUrl })
+            }
             onManageTemplates={(tab) => void handleSwitchToTemplates(tab || 'header')}
             onPublishToBlog={handlePublishToBlog}
             onPlayDraft={handlePlayDraft}
@@ -2512,6 +2553,14 @@ export default function App() {
           onClose={() => setPreviewSession(null)}
         />
       )}
+
+      {/* Embedded Adv_Player Share Link Generator Modal */}
+      <ShareLinkModal
+        isOpen={shareLinkModal.isOpen}
+        playerTarget={playerTarget}
+        initialArticleUrl={shareLinkModal.initialUrl}
+        onClose={() => setShareLinkModal({ isOpen: false })}
+      />
 
       {/* Re-entry / Change Access Key & Player Target Modal (triggers automatically on HTTP 401) */}
       {showKeyModal && (
