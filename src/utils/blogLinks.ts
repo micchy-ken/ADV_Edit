@@ -88,3 +88,79 @@ export function resolvePublishJobLink(
   }
   return null;
 }
+
+export interface ExtractedHatenaFooter {
+  /** Footer body with the trailing category line removed */
+  bodyContent: string;
+  /** Parsed category names from the last non-empty line */
+  categories: string[];
+  /** Original last non-empty line when extracted as categories */
+  rawCategoryLine: string | null;
+}
+
+/**
+ * Split a category string (comma/Japanese-comma separated, or space-separated #hashtags)
+ * into a deduplicated list of clean category names.
+ */
+export function splitCategoryList(raw: string): string[] {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return [];
+  const parts = trimmed.includes('#')
+    ? trimmed
+        .split(/[\s,、，]+/)
+        .map((s) => s.replace(/^#+/, '').trim())
+    : trimmed.split(/[,、，\n]+/).map((s) => s.trim());
+  return Array.from(new Set(parts.filter(Boolean)));
+}
+
+/**
+ * Merge base comma-separated categories with extra category names (deduplicated, order preserved).
+ */
+export function mergeCategories(baseCategories: string, extraCategories: string[]): string {
+  const merged = Array.from(
+    new Set([
+      ...splitCategoryList(baseCategories),
+      ...extraCategories.map((c) => c.trim()).filter(Boolean),
+    ])
+  );
+  return merged.join(', ');
+}
+
+/**
+ * For Hatena Blog publishing: extract the last non-empty line of a footer template as categories
+ * and return the remaining footer body without that trailing category line.
+ * HTML tags (<...>) and bare URLs (http:// / https://) on the last line are left untouched in the body.
+ */
+export function extractHatenaFooterCategories(footerContent: string): ExtractedHatenaFooter {
+  const normalized = String(footerContent || '').replace(/\r\n?/g, '\n');
+  const lines = normalized.split('\n');
+
+  let lastIdx = lines.length - 1;
+  while (lastIdx >= 0 && lines[lastIdx].trim() === '') {
+    lastIdx--;
+  }
+  if (lastIdx < 0) {
+    return { bodyContent: '', categories: [], rawCategoryLine: null };
+  }
+
+  const lastLine = lines[lastIdx].trim();
+  if (/^</.test(lastLine) || /^https?:\/\//i.test(lastLine)) {
+    return { bodyContent: normalized.trim(), categories: [], rawCategoryLine: null };
+  }
+
+  const categories = splitCategoryList(lastLine);
+  if (categories.length === 0) {
+    return { bodyContent: normalized.trim(), categories: [], rawCategoryLine: null };
+  }
+
+  const remainingBody = lines
+    .slice(0, lastIdx)
+    .join('\n')
+    .replace(/\s+$/, '');
+
+  return {
+    bodyContent: remainingBody,
+    categories,
+    rawCategoryLine: lastLine,
+  };
+}

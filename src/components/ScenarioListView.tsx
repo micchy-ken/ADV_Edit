@@ -23,7 +23,11 @@ import {
   RecordStatusBadge,
   RecordStatusDetail,
 } from './RecordStatusControls';
-import { resolvePublishJobLink } from '../utils/blogLinks';
+import {
+  extractHatenaFooterCategories,
+  mergeCategories,
+  resolvePublishJobLink,
+} from '../utils/blogLinks';
 import { prepareEyecatchImage } from '../utils/imageResize';
 import { draftRepository, EYECATCH_MARKER } from '../services/draftRepository';
 import type { PlayerTargetConfig } from '../services/githubScenarioSync';
@@ -261,6 +265,13 @@ export default function ScenarioListView({
     [footerTemplates, selectedFooterId]
   );
 
+  const hatenaFooterExtraction = useMemo(() => {
+    if (selectedBlogTarget?.provider !== 'hatena' || !selectedFooterTemplate?.content) {
+      return { bodyContent: '', categories: [] as string[], rawCategoryLine: null as string | null };
+    }
+    return extractHatenaFooterCategories(selectedFooterTemplate.content);
+  }, [selectedBlogTarget, selectedFooterTemplate]);
+
   const detectedLinkPlaceholders = useMemo(
     () =>
       findPlaybackLinkPlaceholders(
@@ -299,7 +310,10 @@ export default function ScenarioListView({
     [infoDraftId]
   );
 
-  const buildCombinedFullText = (options?: { includeEyecatchMarker?: boolean }) => {
+  const buildCombinedFullText = (options?: {
+    includeEyecatchMarker?: boolean;
+    stripHatenaFooterCategoryLine?: boolean;
+  }) => {
     if (!infoDraft) return '';
     const headerTpl = selectedHeaderTemplate;
     const footerTpl = selectedFooterTemplate;
@@ -319,11 +333,16 @@ export default function ScenarioListView({
       parts.push(infoDraft.content.trim());
     }
     if (footerTpl && footerTpl.content.trim().length > 0) {
+      const baseFooterContent = options?.stripHatenaFooterCategoryLine
+        ? extractHatenaFooterCategories(footerTpl.content).bodyContent
+        : footerTpl.content;
       const resolvedFooter = substitutePlaybackLinkPlaceholders(
-        footerTpl.content,
+        baseFooterContent,
         noteLinks
       ).text;
-      parts.push(resolvedFooter.replace(/^\s+/, ''));
+      if (resolvedFooter.trim().length > 0) {
+        parts.push(resolvedFooter.replace(/^\s+/, ''));
+      }
     }
     return parts.join('\n\n');
   };
@@ -383,10 +402,33 @@ export default function ScenarioListView({
     if (!nextBlogId) return;
     const target = sortedBlogTargets.find((b) => b.id === nextBlogId);
     if (!target) return;
+    const nextFooterId = target.defaultFooterId || '';
     setSelectedHeaderId(target.defaultHeaderId || '');
-    setSelectedFooterId(target.defaultFooterId || '');
+    setSelectedFooterId(nextFooterId);
     setPublishVisibility(target.defaultVisibility);
-    setPublishCategories(target.defaultCategories);
+    if (target.provider === 'hatena') {
+      const nextFooter = footerTemplates.find((t) => t.id === nextFooterId);
+      const footerCats = nextFooter
+        ? extractHatenaFooterCategories(nextFooter.content).categories
+        : [];
+      setPublishCategories(mergeCategories(target.defaultCategories, footerCats));
+    } else {
+      setPublishCategories(target.defaultCategories);
+    }
+  };
+
+  const handleSelectFooterTemplate = (nextFooterId: string) => {
+    setSelectedFooterId(nextFooterId);
+    setCopiedFullText(false);
+    if (selectedBlogTarget?.provider === 'hatena') {
+      const nextFooter = footerTemplates.find((t) => t.id === nextFooterId);
+      const footerCats = nextFooter
+        ? extractHatenaFooterCategories(nextFooter.content).categories
+        : [];
+      setPublishCategories(
+        mergeCategories(selectedBlogTarget.defaultCategories, footerCats)
+      );
+    }
   };
 
   const handleCopyFullText = async () => {
@@ -433,7 +475,10 @@ export default function ScenarioListView({
         blogTargetId: target.id,
         blogName: target.name,
         title: infoDraft.title,
-        bodyContent: buildCombinedFullText({ includeEyecatchMarker: attachEyecatch }),
+        bodyContent: buildCombinedFullText({
+          includeEyecatchMarker: attachEyecatch,
+          stripHatenaFooterCategoryLine: target.provider === 'hatena',
+        }),
         visibility: publishVisibility,
         categories: publishCategories,
         scheduledAt: scheduledAtIso,
@@ -1525,10 +1570,7 @@ export default function ScenarioListView({
                     <select
                       id="info-popup-footer-template"
                       value={selectedFooterId}
-                      onChange={(e) => {
-                        setSelectedFooterId(e.target.value);
-                        setCopiedFullText(false);
-                      }}
+                      onChange={(e) => handleSelectFooterTemplate(e.target.value)}
                       className="w-full px-2.5 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-teal-700 cursor-pointer"
                     >
                       <option value="">なし</option>
@@ -1794,6 +1836,13 @@ export default function ScenarioListView({
                         />
                       </div>
                     </div>
+
+                    {selectedBlogTarget?.provider === 'hatena' &&
+                      hatenaFooterExtraction.categories.length > 0 && (
+                        <p className="text-[11px] text-teal-900 bg-teal-50/80 border border-teal-200 rounded-lg px-2.5 py-1.5">
+                          フッタ最終行からカテゴリ（{hatenaFooterExtraction.categories.length}件）を取り込みました。はてなブログ投稿時の本文からは最終行を自動で除外します。
+                        </p>
+                      )}
 
                     <div className="space-y-1.5">
                       <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
