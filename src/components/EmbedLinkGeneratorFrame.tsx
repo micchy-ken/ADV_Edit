@@ -73,6 +73,7 @@ export default function EmbedLinkGeneratorFrame({
   const initialCinemaModeRef = useRef(initialCinemaMode);
   initialCinemaModeRef.current = initialCinemaMode;
   const lastAppliedInitialUrlRef = useRef<string | undefined>(undefined);
+  const hasAppliedReadyInitRef = useRef(false);
 
   const baseUrl = playerTarget.playerUrl.endsWith('/')
     ? playerTarget.playerUrl
@@ -102,6 +103,7 @@ export default function EmbedLinkGeneratorFrame({
     setIsTimedOut(false);
     setIsPlaying(false);
     lastAppliedInitialUrlRef.current = undefined;
+    hasAppliedReadyInitRef.current = false;
     const timer = window.setTimeout(() => {
       setIsTimedOut(true);
     }, 6000);
@@ -119,11 +121,14 @@ export default function EmbedLinkGeneratorFrame({
       if (data.type === 'visunov:link-generator-ready') {
         setIsReady(true);
         setIsTimedOut(false);
-        const initUrl = initialArticleUrlRef.current;
-        const initCinema = initialCinemaModeRef.current;
-        if (initUrl !== undefined || initCinema !== undefined) {
+        if (!hasAppliedReadyInitRef.current) {
+          hasAppliedReadyInitRef.current = true;
+          const initUrl = initialArticleUrlRef.current;
+          const initCinema = initialCinemaModeRef.current;
           lastAppliedInitialUrlRef.current = initUrl;
-          pushInputToIframe(initUrl, initCinema);
+          if ((initUrl && initUrl.trim().length > 0) || initCinema !== undefined) {
+            pushInputToIframe(initUrl || undefined, initCinema);
+          }
         }
         return;
       }
